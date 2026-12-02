@@ -3,10 +3,9 @@
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
-from sandcorp_authkit.tokens import AccessToken
+from sandcorp_kit.mcp.registry import ToolContext, tool
 
-from mcpserver.compat import tool
-from mcpserver.tools import SEE_SCHEMA, NoInput, ToolResult, _failure, many, one
+from mcpserver.tools import READ, SEE_SCHEMA, WRITE, NoInput, ToolResult, _failure, many, one
 from mcpserver.tools_proposals import SkeletonBlock, SkeletonTab
 from services import blog
 from services.errors import ServiceError
@@ -87,152 +86,184 @@ class InsertPostBlockInput(PostSlugInput):
 
 
 @tool(
-    "blog_guide",
-    "Blog writing guide",
-    "Read this first, before writing or rewriting a blog post. Returns `guide` (Korean markdown: "
-    "what to write, what must never be published, structure and blocks, images, publishing) and "
-    "`skeleton` (the recommended block order of the post's tab as {type, purpose}). Then call "
-    "block_schema for the fields of each block.",
-    NoInput,
+    name="blog_guide",
+    title="Blog writing guide",
+    scope=READ,
+    args=NoInput,
+    read_only=True,
+    description=(
+        "Read this first, before writing or rewriting a blog post. Returns `guide` (Korean "
+        "markdown: "
+        "what to write, what must never be published, structure and blocks, images, publishing) "
+        "and "
+        "`skeleton` (the recommended block order of the post's tab as {type, purpose}). Then call "
+        "block_schema for the fields of each block."
+    ),
 )
-def blog_guide(token: AccessToken, args: NoInput) -> ToolResult:
+def blog_guide(ctx: ToolContext, args: NoInput) -> ToolResult:
     return BlogGuide(guide=BLOG_GUIDE, skeleton=BLOG_SKELETON).model_dump(mode="json")
 
 
 @tool(
-    "list_posts",
-    "List blog posts",
-    "Blog posts (/blog), drafts first then newest publication first. No bodies; use get_post.",
-    ListPostsInput,
+    name="list_posts",
+    title="List blog posts",
+    scope=READ,
+    args=ListPostsInput,
+    read_only=True,
+    description=(
+        "Blog posts (/blog), drafts first then newest publication first. No bodies; use get_post."
+    ),
 )
-def list_posts(token: AccessToken, args: ListPostsInput) -> ToolResult:
+def list_posts(ctx: ToolContext, args: ListPostsInput) -> ToolResult:
     return many(lambda: blog.list_posts(args.published_only, args.limit, args.tag))
 
 
 @tool(
-    "get_post",
-    "Get a blog post",
-    "One blog post with its body (block document), draft or published.",
-    PostSlugInput,
+    name="get_post",
+    title="Get a blog post",
+    scope=READ,
+    args=PostSlugInput,
+    read_only=True,
+    description=("One blog post with its body (block document), draft or published."),
 )
-def get_post(token: AccessToken, args: PostSlugInput) -> ToolResult:
+def get_post(ctx: ToolContext, args: PostSlugInput) -> ToolResult:
     return one(lambda: blog.get_post(args.slug, published_only=False))
 
 
 @tool(
-    "create_post",
-    "Create a blog post",
-    "Start a blog post as a draft (not public until publish_post). Omit slug to make one from "
-    "the title. body is a block document (default: one empty tab 'main')."
-    + MEDIA
-    + READ_GUIDE
-    + NOT_SAVED,
-    CreatePostInput,
-    read_only=False,
+    name="create_post",
+    title="Create a blog post",
+    scope=WRITE,
+    args=CreatePostInput,
+    description=(
+        "Start a blog post as a draft (not public until publish_post). Omit slug to make one from "
+        "the title. body is a block document (default: one empty tab 'main')."
+        + MEDIA
+        + READ_GUIDE
+        + NOT_SAVED
+    ),
 )
-def create_post(token: AccessToken, args: CreatePostInput) -> ToolResult:
+def create_post(ctx: ToolContext, args: CreatePostInput) -> ToolResult:
     return one(lambda: blog.create_post(args))
 
 
 @tool(
-    "update_post",
-    "Update a blog post",
-    "Change a post by slug. Only the fields you send change; body replaces the whole block "
-    "document, cover_media_id null removes the cover. A published post changes live."
-    + MEDIA
-    + READ_GUIDE
-    + NOT_SAVED,
-    UpdatePostInput,
-    read_only=False,
+    name="update_post",
+    title="Update a blog post",
+    scope=WRITE,
+    args=UpdatePostInput,
+    description=(
+        "Change a post by slug. Only the fields you send change; body replaces the whole block "
+        "document, cover_media_id null removes the cover. A published post changes live."
+        + MEDIA
+        + READ_GUIDE
+        + NOT_SAVED
+    ),
 )
-def update_post(token: AccessToken, args: UpdatePostInput) -> ToolResult:
+def update_post(ctx: ToolContext, args: UpdatePostInput) -> ToolResult:
     patch = blog.PostPatch.model_validate(args.model_dump(exclude={"slug"}, exclude_unset=True))
     return one(lambda: blog.update_post(args.slug, patch))
 
 
 @tool(
-    "replace_post_block",
-    "Replace a block of a blog post",
-    "Swap one block of a post by block_id (same position); the rest is untouched."
-    + READ_GUIDE
-    + NOT_SAVED,
-    ReplacePostBlockInput,
-    read_only=False,
+    name="replace_post_block",
+    title="Replace a block of a blog post",
+    scope=WRITE,
+    args=ReplacePostBlockInput,
+    description=(
+        "Swap one block of a post by block_id (same position); the rest is untouched."
+        + READ_GUIDE
+        + NOT_SAVED
+    ),
 )
-def replace_post_block(token: AccessToken, args: ReplacePostBlockInput) -> ToolResult:
+def replace_post_block(ctx: ToolContext, args: ReplacePostBlockInput) -> ToolResult:
     return one(lambda: blog.replace_block(args.slug, args.block_id, args.block))
 
 
 @tool(
-    "insert_post_block",
-    "Insert a block into a blog post",
-    "Add a block at the start of a tab (default the first) or right after after_block_id."
-    + MEDIA
-    + READ_GUIDE
-    + NOT_SAVED,
-    InsertPostBlockInput,
-    read_only=False,
+    name="insert_post_block",
+    title="Insert a block into a blog post",
+    scope=WRITE,
+    args=InsertPostBlockInput,
+    description=(
+        "Add a block at the start of a tab (default the first) or right after after_block_id."
+        + MEDIA
+        + READ_GUIDE
+        + NOT_SAVED
+    ),
 )
-def insert_post_block(token: AccessToken, args: InsertPostBlockInput) -> ToolResult:
+def insert_post_block(ctx: ToolContext, args: InsertPostBlockInput) -> ToolResult:
     return one(lambda: blog.insert_block(args.slug, args.block, args.tab_id, args.after_block_id))
 
 
 @tool(
-    "delete_post_block",
-    "Delete a block of a blog post",
-    "Remove one block of a post by block_id.",
-    PostBlockIdInput,
-    read_only=False,
+    name="delete_post_block",
+    title="Delete a block of a blog post",
+    scope=WRITE,
+    args=PostBlockIdInput,
+    description=("Remove one block of a post by block_id."),
 )
-def delete_post_block(token: AccessToken, args: PostBlockIdInput) -> ToolResult:
+def delete_post_block(ctx: ToolContext, args: PostBlockIdInput) -> ToolResult:
     return one(lambda: blog.delete_block(args.slug, args.block_id))
 
 
 @tool(
-    "issue_post_preview_url",
-    "Blog post preview link",
-    "A temporary link (path on the site, /preview/blog/...) showing the post, drafts included, "
-    "as /blog/<slug> will. Not indexed, not counted as a visit; it expires (see expires_at). "
-    "Show a draft through it before publish_post.",
-    PostSlugInput,
+    name="issue_post_preview_url",
+    title="Blog post preview link",
+    scope=READ,
+    args=PostSlugInput,
+    read_only=True,
+    description=(
+        "A temporary link (path on the site, /preview/blog/...) showing the post, drafts included, "
+        "as /blog/<slug> will. Not indexed, not counted as a visit; it expires (see expires_at). "
+        "Show a draft through it before publish_post."
+    ),
 )
-def issue_post_preview_url(token: AccessToken, args: PostSlugInput) -> ToolResult:
+def issue_post_preview_url(ctx: ToolContext, args: PostSlugInput) -> ToolResult:
     return one(lambda: blog.issue_preview_url(args.slug))
 
 
 @tool(
-    "publish_post",
-    "Publish a blog post",
-    "Show the post at /blog/<slug>, in the blog list, sitemap and /blog/feed.xml. The first "
-    "publication sets published_at; publishing again later keeps it.",
-    PostSlugInput,
-    read_only=False,
+    name="publish_post",
+    title="Publish a blog post",
+    scope=WRITE,
+    args=PostSlugInput,
+    description=(
+        "Show the post at /blog/<slug>, in the blog list, sitemap and /blog/feed.xml. The first "
+        "publication sets published_at; publishing again later keeps it."
+    ),
 )
-def publish_post(token: AccessToken, args: PostSlugInput) -> ToolResult:
+def publish_post(ctx: ToolContext, args: PostSlugInput) -> ToolResult:
     return one(lambda: blog.publish_post(args.slug))
 
 
 @tool(
-    "unpublish_post",
-    "Unpublish a blog post",
-    "Turn a published post back into a draft: it leaves /blog, the sitemap and the feed at once. "
-    "published_at is kept.",
-    PostSlugInput,
-    read_only=False,
+    name="unpublish_post",
+    title="Unpublish a blog post",
+    scope=WRITE,
+    args=PostSlugInput,
+    description=(
+        "Turn a published post back into a draft: it leaves /blog, the sitemap and the feed at "
+        "once. "
+        "published_at is kept."
+    ),
 )
-def unpublish_post(token: AccessToken, args: PostSlugInput) -> ToolResult:
+def unpublish_post(ctx: ToolContext, args: PostSlugInput) -> ToolResult:
     return one(lambda: blog.unpublish_post(args.slug))
 
 
 @tool(
-    "delete_post",
-    "Delete a blog post",
-    "Delete a post for good (draft or published). Cannot be undone; unpublish_post hides one "
-    "instead.",
-    PostSlugInput,
-    read_only=False,
+    name="delete_post",
+    title="Delete a blog post",
+    scope=WRITE,
+    args=PostSlugInput,
+    destructive=True,
+    description=(
+        "Delete a post for good (draft or published). Cannot be undone; unpublish_post hides one "
+        "instead."
+    ),
 )
-def delete_post(token: AccessToken, args: PostSlugInput) -> ToolResult:
+def delete_post(ctx: ToolContext, args: PostSlugInput) -> ToolResult:
     try:
         blog.delete_post(args.slug)
     except ServiceError as exc:
