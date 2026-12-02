@@ -8,6 +8,7 @@ import pytest
 from django.core.cache import cache
 from django.core.management import call_command
 from django.utils import timezone
+from sandcorp_kit.privacy.ledger import Entry
 
 from content.models import Inquiry, Proposal, ProposalEvent
 from services import retention
@@ -98,3 +99,50 @@ def test_the_worker_loop_prunes_and_the_command_prunes_now() -> None:
     call_command("prune_personal_data", stdout=out)
     assert Inquiry.objects.count() == 0
     assert "문의 1건 삭제" in out.getvalue()
+
+
+@pytest.fixture
+def ledger_lines(monkeypatch: pytest.MonkeyPatch) -> list[Entry]:
+    """The kit's in-memory ledger (tests bind `privacy.ledger` to its fake), emptied per test."""
+    from sandcorp_kit.privacy import ledger_fake
+
+    monkeypatch.setattr(ledger_fake, "LINES", [])
+    return ledger_fake.LINES
+
+
+def test_every_purge_leaves_a_ledger_line_without_the_person_s_data(
+    ledger_lines: list[Entry],
+) -> None:
+    row = inquiry("Hong Gildong", timedelta(days=400))
+    proposal = Proposal.objects.get(slug=make_draft().slug)
+    old = event(proposal, timedelta(days=400))
+
+    retention.prune()
+
+    assert {(e.model, e.action) for e in ledger_lines} == {
+        ("content.Inquiry", "delete"),
+        ("content.ProposalEvent", "anonymize"),
+    }
+    assert {e.pk for e in ledger_lines} == {str(row.pk), str(old.pk)}
+    dump = "".join(e.dumps() for e in ledger_lines)
+    assert "Hong Gildong" not in dump and "203.0.113.7" not in dump
+
+
+def test_when_the_ledger_cannot_be_written_nothing_is_deleted(
+    ledger_lines: list[Entry], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sandcorp_kit.privacy.ledger_fake import FakeLedger
+
+    monkeypatch.setattr(FakeLedger, "fail", True)
+    inquiry("old", timedelta(days=400))
+
+    with pytest.raises(OSError):
+        retention.prune()
+    assert Inquiry.objects.count() == 1  # the ledger comes first; the daily check retries later
+    assert ledger_lines == []
+
+
+def test_the_policies_are_registered_with_the_kit() -> None:
+    from sandcorp_kit.privacy.retention import policies
+
+    assert {"inquiry.keep_1y", "proposal_event.view_log_1y"} <= set(policies())

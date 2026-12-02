@@ -4,6 +4,12 @@
 - Proposal views: the IP address and User-Agent of each `ProposalEvent`, a year after the event.
   The event itself stays, so the proposal's history still says when it was opened.
 
+Both are sandcorp-kit retention policies (#91, `sandcorp_kit.privacy.retention`): every purge is
+written to the append-only ledger first (`SANDCORP_KIT["ADAPTERS"]["privacy.ledger"]`, a folder on
+the worker's volume), then done in one transaction with an audit row and a `PurgedSubject` row,
+so a restored backup can be replayed (`manage.py kit_privacy reapply-purges`). The rules and the
+`Pruned` answer are what they were before the kit.
+
 `prune()` does both now; `prune_if_due()` does it at most once a day across every process (the
 compose `worker` loop calls it, see `manage.py pdf_worker`). `manage.py prune_personal_data` runs
 it by hand. Change the periods here and the policy text in services/legal.py together.
@@ -14,7 +20,8 @@ from datetime import datetime, timedelta
 
 from django.core.cache import cache
 from django.db.models import Q
-from django.utils import timezone
+from sandcorp_kit.core.context import default_tenant, with_tenant
+from sandcorp_kit.privacy.retention import RetentionPolicy, register, run_policy
 
 from content.models import Inquiry, ProposalEvent
 
@@ -25,6 +32,31 @@ PROPOSAL_VIEW_LOG_KEEP = timedelta(days=365)
 DUE_KEY = "retention:pruned-today"
 DUE_EVERY = timedelta(days=1)
 
+INQUIRY_POLICY = RetentionPolicy(
+    name="inquiry.keep_1y",
+    model=Inquiry,
+    basis_field="created_at",
+    period=f"{INQUIRY_KEEP.days}d",
+    action="delete",
+)
+# Rows already blank are left alone: no ledger line for a row with nothing to blank.
+PROPOSAL_EVENT_POLICY = RetentionPolicy(
+    name="proposal_event.view_log_1y",
+    model=ProposalEvent,
+    basis_field="created_at",
+    period=f"{PROPOSAL_VIEW_LOG_KEEP.days}d",
+    action="anonymize",
+    anonymize={"ip": "", "user_agent": ""},
+    filter=~Q(ip="") | ~Q(user_agent=""),
+)
+POLICIES = (INQUIRY_POLICY, PROPOSAL_EVENT_POLICY)
+
+
+def register_policies() -> None:
+    """Register both with the kit (idempotent). Called from `ContentConfig.ready`."""
+    for policy in POLICIES:
+        register(policy)
+
 
 @dataclass(frozen=True)
 class Pruned:
@@ -33,13 +65,9 @@ class Pruned:
 
 
 def prune(now: datetime | None = None) -> Pruned:
-    now = now or timezone.now()
-    inquiries, _ = Inquiry.objects.filter(created_at__lt=now - INQUIRY_KEEP).delete()
-    events = (
-        ProposalEvent.objects.filter(created_at__lt=now - PROPOSAL_VIEW_LOG_KEEP)
-        .filter(~Q(ip="") | ~Q(user_agent=""))
-        .update(ip="", user_agent="")
-    )
+    with with_tenant(default_tenant()):
+        inquiries = run_policy(INQUIRY_POLICY, now)
+        events = run_policy(PROPOSAL_EVENT_POLICY, now)
     return Pruned(inquiries=inquiries, proposal_events=events)
 
 

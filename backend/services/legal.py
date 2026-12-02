@@ -15,7 +15,7 @@ from typing import Literal, TypedDict
 from services import retention
 
 # The day this text takes effect; also sitemap.xml's <lastmod>.
-EFFECTIVE_ON = date(2026, 11, 7)
+EFFECTIVE_ON = date(2026, 12, 3)
 
 PATH = "/privacy"
 TITLE = "개인정보처리방침"
@@ -218,6 +218,12 @@ SECTIONS: list[Section] = [
                 "서비스 오류 기록 — 90일 뒤 자동으로 지웁니다.",
             ),
             _p("법령이 따로 보관을 요구하는 경우에는 그 기간 동안 보관합니다."),
+            _p(
+                "문의를 지우거나 열람 기록의 IP 주소·브라우저 정보를 지울 때마다, 무엇을 "
+                "언제 지웠는지만 삭제 기록으로 남깁니다. 삭제 기록에는 내부 번호와 지운 시각만 "
+                "있고 이름·연락처·내용·IP 주소는 없습니다. 백업을 되살렸을 때 이미 지운 정보가 "
+                "되살아나지 않게 하는 데 쓰며, 데이터베이스와 따로 보관합니다."
+            ),
         ],
     },
     {

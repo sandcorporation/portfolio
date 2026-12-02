@@ -38,12 +38,17 @@ INSTALLED_APPS = [
     "content",
     "oauth",
     "mcpserver",
-    # sandcorp-kit (issue 81): five modules only. `notify`·`jobs`·`sheets`·`ai` stay uninstalled.
+    # sandcorp-kit (issue 81): `notify`·`sheets`·`ai` stay uninstalled. `jobs`, `storage` and
+    # `privacy` are here for the retention policies (#91): the kit refuses to register a policy
+    # without `kit_jobs`; its scheduler never runs here (no kit worker): `pdf_worker` calls them.
     "sandcorp_kit.core",
     "sandcorp_kit.audit",
     "sandcorp_kit.perm",
     "sandcorp_kit.auth",
     "sandcorp_kit.mcp",
+    "sandcorp_kit.jobs",
+    "sandcorp_kit.storage",  # the purge imports its slot even with no file to drop (kit 0.4.0)
+    "sandcorp_kit.privacy",
 ]
 
 # Order as sandcorp-kit asks (its checks warn otherwise): the credential boundary before session
@@ -207,9 +212,37 @@ EMAIL_BACKEND = "sandcorp_kit.core.mail.GuardedBackend"
 from mcpserver.instructions import INSTRUCTIONS  # noqa: E402  # a plain string module
 
 _AUTHORIZATION_SERVER = "https://auth.sandcorp.co.kr"
+# The append-only purge ledger (#91): one JSON line per purged row, outside the database so a
+# restored backup cannot bring a purged person back unnoticed. A folder on a persistent volume of
+# the `worker` container (docker-compose.prod.yml); the kit appends under `_purge-ledger/`.
+PURGE_LEDGER_ROOT = env("PURGE_LEDGER_ROOT", "/var/lib/portfolio/purge")
 _MCP_RESOURCE = "https://sandcorp.co.kr/mcp"
 SANDCORP_KIT = {
     "TENANCY": "single",
+    # The one slot the retention policies need: where the purge ledger is written. Bound here, not
+    # in the database (the slot has no tenant binding), so no `kit_slots bind` is needed.
+    "SLOTS": {
+        "privacy.ledger": {"adapter": "local", "account": "main"},
+        # The kit's purge reaches for the file store even with no file to drop; nothing is ever
+        # stored through it here (the site keeps its own media adapter), so it points at a
+        # folder beside the ledger that stays empty.
+        "storage.backend": {"adapter": "local", "account": "main"},
+    },
+    "ADAPTERS": {
+        "privacy.ledger": {
+            "local": {
+                "main": {"ID": "portfolio-purge-ledger", "OPTIONS": {"ROOT": PURGE_LEDGER_ROOT}}
+            }
+        },
+        "storage.backend": {
+            "local": {
+                "main": {
+                    "ID": "portfolio-unused-files",
+                    "OPTIONS": {"ROOT": f"{PURGE_LEDGER_ROOT}/files"},
+                }
+            }
+        },
+    },
     # The site sends no mail; the kit check (kit_core.E141) wants the default connection to be
     # its guard, with the real backend named here.
     "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
