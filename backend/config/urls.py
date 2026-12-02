@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
 
 from core import github_readme, shell
 from core.api import api
@@ -12,6 +12,8 @@ from oauth.auth import protected_resource_metadata
 admin.site.login = oauth_login.admin_login  # type: ignore[method-assign]
 
 urlpatterns = [
+    # sandcorp-kit probes (`/healthz`, `/readyz`); Gatus, compose and Jenkins keep `/api/health`.
+    path("", include("sandcorp_kit.core.urls")),
     # sandcorp-auth login for the admin (before admin.site.urls, whose catch-all would 404 them).
     path(f"{settings.ADMIN_PATH}oauth/login/", oauth_login.start, name="admin_oauth_start"),
     path(

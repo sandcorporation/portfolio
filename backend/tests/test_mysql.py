@@ -127,3 +127,25 @@ def test_a_second_worker_takes_the_next_job_while_the_first_holds_its_own(
         t.join(timeout=10)
     assert first == [two_due_jobs[0]]
     assert second is not None and second.pk == two_due_jobs[1]
+
+
+@pytest.mark.django_db
+def test_federated_subject_unique_index_fits_utf8mb4_0900_as_cs() -> None:
+    """The kit's `(iss, sub)` unique index builds on this MySQL (issue 82) and compares the
+    external identifiers exactly: case and a trailing space make a different subject (kit 0.2.0)."""
+    from sandcorp_kit.auth.models import FederatedSubject
+
+    table = FederatedSubject._meta.db_table
+    with connection.cursor() as cursor:
+        constraints = connection.introspection.get_constraints(cursor, table)
+    assert any(
+        info["unique"] and info["columns"] == ["iss", "sub"] for info in constraints.values()
+    )
+
+    user = get_user_model().objects.create_user("kit-index")
+    iss = "https://auth.example"
+    for sub in ("Owner", "owner", "owner "):
+        FederatedSubject.objects.create(iss=iss, sub=sub, user=user, created_at=timezone.now())
+    assert FederatedSubject.objects.filter(iss=iss).count() == 3
+    with pytest.raises(IntegrityError), transaction.atomic():
+        FederatedSubject.objects.create(iss=iss, sub="owner", user=user, created_at=timezone.now())

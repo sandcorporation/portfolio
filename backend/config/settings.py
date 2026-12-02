@@ -36,6 +36,12 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "core",
     "content",
+    # sandcorp-kit (issue 81): five modules only. `notify`·`jobs`·`sheets`·`ai` stay uninstalled.
+    "sandcorp_kit.core",
+    "sandcorp_kit.audit",
+    "sandcorp_kit.perm",
+    "sandcorp_kit.auth",
+    "sandcorp_kit.mcp",
 ]
 
 MIDDLEWARE = [
@@ -184,6 +190,39 @@ ADMIN_PATH = env("DJANGO_ADMIN_PATH", "admin/").strip("/") + "/"
 # Empty -> only the sandcorp-auth admin login is off (503); the site runs.
 AUTH_CLIENT_ID = env("AUTH_CLIENT_ID").strip()
 AUTH_CLIENT_SECRET = env("AUTH_CLIENT_SECRET").strip()
+
+# sandcorp-kit (issue 81). The site is a resource server for sandcorp-auth: the kit validates
+# its access tokens (single tenant, one owner). Values are code constants, not env: the issuer,
+# JWKS address and `/mcp` audience are fixed by sandcorp-auth (oauth/auth.py has the same ones).
+EMAIL_BACKEND = "sandcorp_kit.core.mail.GuardedBackend"
+_AUTHORIZATION_SERVER = "https://auth.sandcorp.co.kr"
+_MCP_RESOURCE = "https://sandcorp.co.kr/mcp"
+SANDCORP_KIT = {
+    "TENANCY": "single",
+    # The site sends no mail; the kit check (kit_core.E141) wants the default connection to be
+    # its guard, with the real backend named here.
+    "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+    "AUDIT": {"HASH_CHAIN": True},
+    "AUTH": {
+        "MODES": ["session", "resource_server"],
+        "TRUSTED_ISSUERS": [
+            {
+                "iss": _AUTHORIZATION_SERVER,
+                "jwks_uri": f"{_AUTHORIZATION_SERVER}/.well-known/jwks.json",
+                "audience": _MCP_RESOURCE,
+                # The token scope is `admin` alone; the kit's tool scopes are `<resource>.<verb>`.
+                "scope_map": {"admin": ["portfolio.*"]},
+            }
+        ],
+    },
+    "MCP": {
+        "RESOURCE": _MCP_RESOURCE,
+        # Browsers only (a request with an Origin header); native MCP clients send none.
+        "ALLOWED_ORIGINS": ["https://claude.ai"],
+        "SERVER_NAME": "sandcorp-portfolio",
+        "SERVER_VERSION": "0.1.0",
+    },
+}
 
 # Static files: whitenoise serves collectstatic output, which includes the Vite build.
 STATIC_URL = "/static/"
