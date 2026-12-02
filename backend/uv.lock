@@ -685,7 +685,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyjwt", extra = ["crypto"] },
     { name = "sandcorp-authkit", extra = ["django"] },
-    { name = "sandcorp-kit", extra = ["auth", "mcp"] },
+    { name = "sandcorp-kit", extra = ["auth", "mcp", "privacy"] },
     { name = "sentry-sdk", extra = ["django"] },
     { name = "whitenoise" },
 ]
@@ -714,7 +714,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.12" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.10" },
     { name = "sandcorp-authkit", extras = ["django"], git = "ssh://git@github.com/sandcorporation/sandcorp-auth.git?subdirectory=clients%2Fpython&tag=authkit-v0.2.0" },
-    { name = "sandcorp-kit", extras = ["auth", "mcp"], git = "https://github.com/sandcorporation/sandcorp-kit.git?subdirectory=django&tag=django-v0.2.0" },
+    { name = "sandcorp-kit", extras = ["auth", "mcp", "privacy"], git = "https://github.com/sandcorporation/sandcorp-kit.git?subdirectory=django&tag=django-v0.4.0" },
     { name = "sentry-sdk", extras = ["django"], specifier = ">=2.74.0" },
     { name = "whitenoise", specifier = ">=6.12.0" },
 ]
@@ -941,8 +941,8 @@ django = [
 
 [[package]]
 name = "sandcorp-kit"
-version = "0.2.0"
-source = { git = "https://github.com/sandcorporation/sandcorp-kit.git?subdirectory=django&tag=django-v0.2.0#f4ac49a6baaf9655283728d7f97be76871f99ee3" }
+version = "0.4.0"
+source = { git = "https://github.com/sandcorporation/sandcorp-kit.git?subdirectory=django&tag=django-v0.4.0#cf56c5242cbb8defa02447d415f3a6543b398bdc" }
 dependencies = [
     { name = "django" },
 ]
@@ -955,6 +955,9 @@ auth = [
 mcp = [
     { name = "pydantic" },
     { name = "pyjwt", extra = ["crypto"] },
+]
+privacy = [
+    { name = "cryptography" },
 ]
 
 [[package]]

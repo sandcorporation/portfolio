@@ -3,11 +3,16 @@ once a day from the worker loop, or now from `manage.py prune_personal_data`."""
 
 from datetime import timedelta
 from io import StringIO
+from pathlib import Path
+from typing import Any
 
 import pytest
+from django.conf import settings
 from django.core.cache import cache
 from django.core.management import call_command
+from django.test import override_settings
 from django.utils import timezone
+from sandcorp_kit.privacy.ledger import Entry
 
 from content.models import Inquiry, Proposal, ProposalEvent
 from services import retention
@@ -98,3 +103,128 @@ def test_the_worker_loop_prunes_and_the_command_prunes_now() -> None:
     call_command("prune_personal_data", stdout=out)
     assert Inquiry.objects.count() == 0
     assert "문의 1건 삭제" in out.getvalue()
+
+
+@pytest.fixture
+def ledger_lines(monkeypatch: pytest.MonkeyPatch) -> list[Entry]:
+    """The kit's in-memory ledger (tests bind `privacy.ledger` to its fake), emptied per test."""
+    from sandcorp_kit.privacy import ledger_fake
+
+    monkeypatch.setattr(ledger_fake, "LINES", [])
+    return ledger_fake.LINES
+
+
+def test_every_purge_leaves_a_ledger_line_without_the_person_s_data(
+    ledger_lines: list[Entry],
+) -> None:
+    row = inquiry("Hong Gildong", timedelta(days=400))
+    proposal = Proposal.objects.get(slug=make_draft().slug)
+    old = event(proposal, timedelta(days=400))
+
+    retention.prune()
+
+    assert {(e.model, e.action) for e in ledger_lines} == {
+        ("content.Inquiry", "delete"),
+        ("content.ProposalEvent", "anonymize"),
+    }
+    assert {e.pk for e in ledger_lines} == {str(row.pk), str(old.pk)}
+    dump = "".join(e.dumps() for e in ledger_lines)
+    assert "Hong Gildong" not in dump and "203.0.113.7" not in dump
+
+
+def test_when_the_ledger_cannot_be_written_nothing_is_deleted(
+    ledger_lines: list[Entry], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sandcorp_kit.privacy.ledger_fake import FakeLedger
+
+    monkeypatch.setattr(FakeLedger, "fail", True)
+    inquiry("old", timedelta(days=400))
+
+    with pytest.raises(OSError):
+        retention.prune()
+    assert Inquiry.objects.count() == 1  # the ledger comes first; the daily check retries later
+    assert ledger_lines == []
+
+
+def test_the_policies_are_registered_with_the_kit() -> None:
+    from sandcorp_kit.privacy.retention import policies
+
+    assert {"inquiry.keep_1y", "proposal_event.view_log_1y"} <= set(policies())
+
+
+def test_exactly_a_year_old_stays_and_one_microsecond_older_goes() -> None:
+    now = timezone.now()
+    proposal = Proposal.objects.get(slug=make_draft().slug)
+    edge = retention.INQUIRY_KEEP
+    row_at, row_before, row_after = (
+        inquiry(name, timedelta(0)) for name in ("at", "before", "after")
+    )
+    for row, offset in (
+        (row_at, edge),
+        (row_before, edge + timedelta(microseconds=1)),
+        (row_after, edge - timedelta(microseconds=1)),
+    ):
+        Inquiry.objects.filter(pk=row.pk).update(created_at=now - offset)
+    ev_at, ev_before, ev_after = (event(proposal, timedelta(0)) for _ in range(3))
+    edge = retention.PROPOSAL_VIEW_LOG_KEEP
+    for ev, offset in (
+        (ev_at, edge),
+        (ev_before, edge + timedelta(microseconds=1)),
+        (ev_after, edge - timedelta(microseconds=1)),
+    ):
+        ProposalEvent.objects.filter(pk=ev.pk).update(created_at=now - offset)
+
+    pruned = retention.prune(now)
+
+    assert pruned == retention.Pruned(inquiries=1, proposal_events=1)
+    assert set(Inquiry.objects.values_list("name", flat=True)) == {"at", "after"}
+    blank = {e.pk: e.ip == "" for e in ProposalEvent.objects.all()}
+    assert blank == {ev_at.pk: False, ev_before.pk: True, ev_after.pk: False}
+
+
+def local_ledger(root: object) -> dict[str, Any]:
+    kit: dict[str, Any] = settings.SANDCORP_KIT
+    return {
+        **kit,
+        "SLOTS": {**kit["SLOTS"], "privacy.ledger": {"adapter": "local"}},
+        "ADAPTERS": {
+            "privacy.ledger": {"local": {"default": {"ID": "t", "OPTIONS": {"ROOT": str(root)}}}}
+        },
+    }
+
+
+def test_a_missing_ledger_folder_stops_the_purge_and_is_not_created(tmp_path: Path) -> None:
+    root = tmp_path / "not-mounted"
+    inquiry("old", timedelta(days=400))
+
+    with (
+        override_settings(SANDCORP_KIT=local_ledger(root), PURGE_LEDGER_REQUIRE_MOUNT=False),
+        pytest.raises(retention.LedgerNotReady),
+    ):
+        retention.prune()
+
+    assert Inquiry.objects.count() == 1
+    assert not root.exists()  # the kit's mkdir -p never ran
+
+
+def test_a_folder_that_is_not_a_mount_is_refused_in_the_container_setting(
+    tmp_path: Path,
+) -> None:
+    inquiry("old", timedelta(days=400))
+
+    with (
+        override_settings(SANDCORP_KIT=local_ledger(tmp_path), PURGE_LEDGER_REQUIRE_MOUNT=True),
+        pytest.raises(retention.LedgerNotReady),
+    ):
+        retention.prune()
+    assert Inquiry.objects.count() == 1
+
+
+def test_an_existing_ledger_folder_gets_the_lines(tmp_path: Path) -> None:
+    inquiry("old", timedelta(days=400))
+
+    with override_settings(SANDCORP_KIT=local_ledger(tmp_path), PURGE_LEDGER_REQUIRE_MOUNT=False):
+        assert retention.prune().inquiries == 1
+
+    lines = list((tmp_path / "_purge-ledger").glob("*.jsonl"))
+    assert len(lines) == 1 and "content.Inquiry" in lines[0].read_text()

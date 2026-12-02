@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from django.conf import settings
@@ -18,11 +18,13 @@ from adapters import notify
 from content.models import RuntimeSetting
 from services import proposals, runtime_settings
 from services.runtime_settings import REGISTRY, InvalidSetting, UnknownSetting
+from tests.test_sealed_box import old_seal
 
 Capture = Callable[..., AbstractContextManager[list[Callable[[], object]]]]
 
 HOOK = "https://discord.com/api/webhooks/123/secret-token-abcd"
 LIST_URL = "admin:content_runtimesetting_changelist"
+OTHER_KEY = "Hh6bEwvXq8xZ0c1d2e3f4g5h6i7j8k9l0m1n2o3p4q4"  # 32 bytes, not the test ring's key
 
 
 @pytest.fixture(autouse=True)
@@ -140,6 +142,29 @@ def test_secret_is_sealed_shown_by_its_tail_and_kept_on_blank_save(
 def test_secret_that_no_longer_opens_falls_back_to_env(commit: Callable[[], Any]) -> None:
     with commit():
         runtime_settings.set_value("DISCORD_WEBHOOK_URL", HOOK, by="owner")
+    ring = cast(dict[str, str], settings.SANDCORP_KIT["CRYPTO"])
+    lost = {
+        **settings.SANDCORP_KIT,
+        "CRYPTO": {"KEYS": f"other:{OTHER_KEY}", "INDEX_KEY": ring["INDEX_KEY"]},
+    }
+    with override_settings(SANDCORP_KIT=lost):  # the kit key it was sealed under is gone
+        assert runtime_settings.get("DISCORD_WEBHOOK_URL").endswith("env-1234")
+        row = runtime_settings.row("DISCORD_WEBHOOK_URL")
+    assert row.unreadable and "다시 넣어야 함" in row.shown
+
+
+@override_settings(DISCORD_WEBHOOK_URL="https://discord.com/api/webhooks/env/env-1234")
+def test_old_secret_key_sealed_value_opens_and_asks_again_after_secret_key_change(
+    commit: Callable[[], Any],
+) -> None:
+    with commit():
+        runtime_settings.set_value("DISCORD_WEBHOOK_URL", HOOK, by="owner")
+    RuntimeSetting.objects.filter(name="DISCORD_WEBHOOK_URL").update(
+        value=old_seal(b"portfolio.runtime-setting", HOOK)
+    )
+    cache.delete(runtime_settings.SNAPSHOT_KEY)
+    assert runtime_settings.get("DISCORD_WEBHOOK_URL") == HOOK
+    assert runtime_settings.row("DISCORD_WEBHOOK_URL").shown == "설정됨 · …abcd"
     with override_settings(SECRET_KEY="another-test-only-key"):
         assert runtime_settings.get("DISCORD_WEBHOOK_URL").endswith("env-1234")
         row = runtime_settings.row("DISCORD_WEBHOOK_URL")

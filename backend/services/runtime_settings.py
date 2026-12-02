@@ -12,8 +12,9 @@ outside a request (the worker loop, commands) every `get` reads the shared cache
 keeps a value in memory.
 
 Secrets are sealed (`services/sealed_box.py`) in the DB and in the snapshot; the plain value only
-exists in the return value of `get`. A secret that no longer opens (`SECRET_KEY` changed) falls
-back to `.env` and the admin shows 「다시 넣어야 함」.
+exists in the return value of `get`. A secret that no longer opens (its key changed: `SECRET_KEY`
+for old values, the kit keys for new ones) falls back to `.env` and the admin shows
+「다시 넣어야 함」.
 """
 
 import logging
@@ -240,7 +241,7 @@ def get(name: str) -> str:
         return ""
     plain = _box.open_(stored)
     if plain is None:
-        logger.warning("운영 설정 %s를 열 수 없음(SECRET_KEY 변경?) — .env 값을 씀", name)
+        logger.warning("운영 설정 %s를 열 수 없음(암호화 키 변경?) — .env 값을 씀", name)
         return env_value(name)
     return plain
 

@@ -55,6 +55,12 @@ services:
       PORTFOLIO_IMAGE: ${PORTFOLIO_IMAGE:-}
       SENTRY_DSN: ${SENTRY_DSN_BACKEND:-}
     stop_grace_period: 2m  # SIGTERM lets the current PDF finish
+    # The purge ledger (#91): an append-only folder kept outside the database, so a restored
+    # backup cannot bring back what the retention run already purged unnoticed. The host folder
+    # must belong to uid 1000 (the image's `app` user); docs/ops/purge-ledger.md. Only the worker
+    # writes to it; web does not mount it.
+    volumes:
+      - ${PURGE_LEDGER_DIR:-/data/portfolio/purge}:/var/lib/portfolio/purge
     # The heartbeat thread touches this file every 15 s while the loop turns (core/health.py).
     healthcheck:
       test:
