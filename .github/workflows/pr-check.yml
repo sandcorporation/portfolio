@@ -116,7 +116,8 @@ jobs:
           cd backend
           if ! uv sync --frozen; then
             echo "::notice title=빌드 의존성::uv 캐시에 mysqlclient 휠이 없어 apt로 빌드 의존성을 받고 다시 시도한다"
-            sudo apt-get install -y --no-install-recommends pkg-config default-libmysqlclient-dev
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends build-essential pkg-config default-libmysqlclient-dev
             uv sync --frozen
           fi
           cd ../frontend && pnpm install --frozen-lockfile --store-dir "$PNPM_STORE"
