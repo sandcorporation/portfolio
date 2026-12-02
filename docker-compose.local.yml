@@ -30,7 +30,12 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-  worker: *local-db
+  worker:
+    <<: *local-db
+    # A named volume instead of the production host folder (it takes the image folder's owner).
+    volumes: !override
+      - purge:/var/lib/portfolio/purge
 
 volumes:
   mysqldata:
+  purge:

@@ -51,7 +51,8 @@ COPY --from=pydeps /opt/venv /opt/venv
 COPY backend/ ./
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
 RUN DJANGO_SECRET_KEY=collectstatic-only python manage.py collectstatic --noinput \
- && useradd --uid 1000 --no-create-home app
+ && useradd --uid 1000 --no-create-home app \
+ && install -d -o app -g app -m 0750 /var/lib/portfolio/purge
 USER app
 EXPOSE 8000
 CMD ["sh", "-c", "exec env DB_READ_TIMEOUT=${WEB_DB_READ_TIMEOUT:-5} gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers ${GUNICORN_WORKERS:-2} --timeout 30 --access-logfile -"]

@@ -13,12 +13,15 @@ DATABASES["default"]["PORT"] = os.environ.get("DB_PORT", "15442")
 # Access codes are hashed like passwords; the real hasher's work factor only slows the tests.
 PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 
-# The kit key ring that seals new admin secrets and access codes (services/sealed_box.py). Fixed
-# throwaway bytes, only for tests; production reads KIT_ENCRYPTION_KEYS / KIT_BLIND_INDEX_KEY.
+# The kit's key ring (services/sealed_box.py) is fixed throwaway bytes here; production reads
+# KIT_ENCRYPTION_KEYS / KIT_BLIND_INDEX_KEY. The retention policies (services/retention.py) run
+# against the kit's in-memory ledger and file store instead of folders (`TESTING` allows fakes).
 SANDCORP_KIT = {
     **SANDCORP_KIT,  # noqa: F405
+    "TESTING": True,  # type: ignore[dict-item]
     "CRYPTO": {
         "KEYS": "test:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
         "INDEX_KEY": "test:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
     },
+    "SLOTS": {"privacy.ledger": {"adapter": "fake"}, "storage.backend": {"adapter": "fake"}},
 }
