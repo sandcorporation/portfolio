@@ -12,7 +12,6 @@ import urllib.parse
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth import login
-from django.contrib.auth.models import User
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
@@ -22,6 +21,7 @@ from sandcorp_authkit.login import LoginRejected, SessionAttemptStore, complete_
 from sandcorp_authkit.tokens import owner_only
 
 from oauth import auth
+from oauth.kit_owner import ensure_owner_membership, owner_user
 
 logger = logging.getLogger(__name__)
 
@@ -113,24 +113,5 @@ def callback(request: HttpRequest) -> HttpResponse:
         logger.warning("admin OAuth login refused: user %r is inactive", result.access.sub)
         return _refuse(request, 403, "이 계정은 막혀 있다.")
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")  # new session key
+    ensure_owner_membership(user)  # the kit's owner membership and role (no FederatedSubject here)
     return HttpResponseRedirect(_safe_next(request, result.extra.get("next", "")))
-
-
-def owner_user(sub: str) -> User | None:
-    """The owner's Django user: `username` = sandcorp-auth `sub`, staff and superuser.
-
-    Created on the first login with an unusable password (it only ever signs in through
-    sandcorp-auth). Already there: made staff/superuser again; a deactivated user stays out.
-    """
-    user, created = User.objects.get_or_create(
-        username=sub, defaults={"is_staff": True, "is_superuser": True}
-    )
-    if created:
-        user.set_unusable_password()
-        user.save(update_fields=["password"])
-    if not user.is_active:
-        return None
-    if not (user.is_staff and user.is_superuser):
-        user.is_staff = user.is_superuser = True
-        user.save(update_fields=["is_staff", "is_superuser"])
-    return user
