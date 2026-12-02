@@ -8,14 +8,24 @@ from datetime import timedelta
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, connection, connections, transaction
+from django.http import HttpRequest, HttpResponse
+from django.test import RequestFactory
 from django.utils import timezone
+from pytest_django.fixtures import Settings
+from sandcorp_kit.auth.models import FederatedSubject
+from sandcorp_kit.auth.resource import BearerMiddleware
+from sandcorp_kit.auth.tokens import AccessToken
+from sandcorp_kit.core.models import Membership
+from sandcorp_kit.perm.models import RoleAssignment
 
 from adapters.fake_notify import FakeNotifier
 from content.models import Client, PdfJob, PortfolioItem, Proposal, ProposalEvent
+from oauth.kit_owner import on_first_federated_login
 from services import pdf, publishing
 from services import proposal_events as events
 from services import proposals as svc
+from tests.site_auth import KitSiteAuth
 from tests.test_proposals import make_draft
 from tests.test_publishing import published
 
@@ -133,8 +143,6 @@ def test_a_second_worker_takes_the_next_job_while_the_first_holds_its_own(
 def test_federated_subject_unique_index_fits_utf8mb4_0900_as_cs() -> None:
     """The kit's `(iss, sub)` unique index builds on this MySQL (issue 82) and compares the
     external identifiers exactly: case and a trailing space make a different subject (kit 0.2.0)."""
-    from sandcorp_kit.auth.models import FederatedSubject
-
     table = FederatedSubject._meta.db_table
     with connection.cursor() as cursor:
         constraints = connection.introspection.get_constraints(cursor, table)
@@ -149,3 +157,53 @@ def test_federated_subject_unique_index_fits_utf8mb4_0900_as_cs() -> None:
     assert FederatedSubject.objects.filter(iss=iss).count() == 3
     with pytest.raises(IntegrityError), transaction.atomic():
         FederatedSubject.objects.create(iss=iss, sub="owner", user=user, created_at=timezone.now())
+
+
+_first_connection_barrier: list[threading.Barrier] = []
+
+
+def _meet_then_link(access: AccessToken) -> object:
+    """The real first-connection hook, entered only when both requests have looked up the
+    `(iss, sub)` and found nothing."""
+    _first_connection_barrier[0].wait()
+    return on_first_federated_login(access)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_first_owner_requests_both_succeed(
+    kit_auth: KitSiteAuth, settings: Settings
+) -> None:
+    """Two first requests of the owner at once (a deploy with two gunicorn workers): both get
+    through, and the subject row, the membership and the owner role exist once each (issue 83;
+    needs the kit's atomic first connection, kit issue 125)."""
+    settings.SANDCORP_KIT = {
+        **settings.SANDCORP_KIT,
+        "AUTH": {
+            **settings.SANDCORP_KIT["AUTH"],
+            "ON_FIRST_FEDERATED_LOGIN": f"{__name__}._meet_then_link",
+        },
+    }
+    _first_connection_barrier[:] = [threading.Barrier(2, timeout=5)]
+    owner = get_user_model().objects.create_user("owner", is_staff=True, is_superuser=True)
+    token = kit_auth.issue()
+    statuses: list[int] = []
+
+    def request(i: int) -> None:
+        reached: list[object] = []
+
+        def get_response(request: HttpRequest) -> HttpResponse:
+            reached.append(request)
+            return HttpResponse("through")
+
+        response = BearerMiddleware(get_response)(
+            RequestFactory().post("/mcp", headers={"Authorization": f"Bearer {token}"})
+        )
+        statuses.append(response.status_code if reached else -response.status_code)
+        connections.close_all()
+
+    run_together(request, 2)
+
+    assert statuses == [200, 200]
+    assert FederatedSubject.objects.get().user_id == owner.pk
+    assert Membership.objects.count() == 1
+    assert RoleAssignment.objects.count() == 1

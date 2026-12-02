@@ -36,6 +36,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "core",
     "content",
+    "oauth",
     # sandcorp-kit (issue 81): five modules only. `notify`·`jobs`·`sheets`·`ai` stay uninstalled.
     "sandcorp_kit.core",
     "sandcorp_kit.audit",
@@ -205,11 +206,16 @@ SANDCORP_KIT = {
     "AUDIT": {"HASH_CHAIN": True},
     "AUTH": {
         "MODES": ["session", "resource_server"],
+        # First connection of the owner's token: link the existing user (oauth/kit_owner.py).
+        "ON_FIRST_FEDERATED_LOGIN": "oauth.kit_owner.on_first_federated_login",
         "TRUSTED_ISSUERS": [
             {
                 "iss": _AUTHORIZATION_SERVER,
                 "jwks_uri": f"{_AUTHORIZATION_SERVER}/.well-known/jwks.json",
                 "audience": _MCP_RESOURCE,
+                # sandcorp-auth signs its access tokens with `typ: JWT` (not RFC 9068's `at+jwt`,
+                # the kit's default); the kit lowercases the header before comparing.
+                "typ": "jwt",
                 # The token scope is `admin` alone; the kit's tool scopes are `<resource>.<verb>`.
                 "scope_map": {"admin": ["portfolio.*"]},
             }

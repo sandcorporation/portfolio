@@ -10,6 +10,7 @@ from sandcorp_authkit.testing import (
     SigningKey,
     bearer_header,
 )
+from sandcorp_kit.auth.testing import FakeIssuer
 
 from oauth import auth
 
@@ -65,3 +66,40 @@ class SiteAuth:
         return self.endpoint.approve(
             authorize_url, sub=sub, scope=scope, access_overrides=access_overrides
         )
+
+
+@dataclass
+class KitSiteAuth:
+    """The same fake sandcorp-auth as the kit's validator sees it (issue 83): `FakeIssuer` signs
+    tokens and serves the JWKS on a fake network, `clock` is the kit's clock too.
+
+    Built by `conftest.kit_auth`, which also points the kit at `issuer.network`. Tokens carry
+    sandcorp-auth's header (`typ: JWT`) and this site's owner `sub`, `client_id` and scope, the
+    same values `SiteAuth.issue` gives."""
+
+    issuer: FakeIssuer
+    clock: FixedClock
+
+    @classmethod
+    def create(cls, clock: FixedClock, key: SigningKey | None = None) -> KitSiteAuth:
+        issuer = FakeIssuer(
+            auth.AUTHORIZATION_SERVER,
+            f"{auth.AUTHORIZATION_SERVER}/.well-known/jwks.json",
+            audience=auth.RESOURCE,
+        )
+        if key is not None:  # one key for both validators (authkit's and the kit's)
+            issuer.key, issuer.kid = key.private, key.kid
+        return cls(issuer, clock)
+
+    def issue(self, **claims: object) -> str:
+        """An access token (sub `owner`, scope `admin`); `claim=None` drops one."""
+        return self.issue_with(claims)
+
+    def issue_with(self, claims: Mapping[str, object]) -> str:
+        values: dict[str, object] = {"scope": "admin", "client_id": "test-client", **claims}
+        sub = values.pop("sub", "owner")
+        assert isinstance(sub, str)
+        return self.issuer.token(sub, typ="JWT", **values)  # type: ignore[arg-type]
+
+    def bearer(self, token: str | None = None, **claims: object) -> dict[str, str]:
+        return {"Authorization": f"Bearer {token or self.issue_with(claims)}"}
