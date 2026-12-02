@@ -81,10 +81,8 @@ jobs:
         with:
           node-version: "24"
 
-      - name: 도구 (uv · pnpm · mysqlclient 빌드 의존성)
+      - name: 도구 (uv · pnpm)
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config default-libmysqlclient-dev
           python -m pip install --disable-pip-version-check uv==0.12.9
           npm install -g pnpm@11.25.0
           # sandcorp-authkit은 공개 저장소다 — ssh 소스를 비밀값 없이 https로 받는다.
@@ -111,9 +109,17 @@ jobs:
           key: mypy-${{ runner.os }}-${{ hashFiles('backend/uv.lock') }}-${{ github.sha }}
           restore-keys: mypy-${{ runner.os }}-${{ hashFiles('backend/uv.lock') }}-
 
+      # mysqlclient는 리눅스 휠이 없어 소스에서 빌드한다. uv 캐시(키에 lock 해시)에 빌드한 휠이 남으므로
+      # 적중이면 빌드 없이 끝난다 — 빌드 의존성 apt는 첫 시도가 실패할 때만 설치한다(적중 때 apt 0초).
       - name: 의존성
         run: |
-          cd backend && uv sync --frozen
+          cd backend
+          if ! uv sync --frozen; then
+            echo "::notice title=빌드 의존성::uv 캐시에 mysqlclient 휠이 없어 apt로 빌드 의존성을 받고 다시 시도한다"
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends build-essential pkg-config default-libmysqlclient-dev
+            uv sync --frozen
+          fi
           cd ../frontend && pnpm install --frozen-lockfile --store-dir "$PNPM_STORE"
 
       - name: 시험 DB 권한 (pytest-django가 test_portfolio를 만들고 지운다)
