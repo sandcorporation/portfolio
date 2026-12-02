@@ -1,12 +1,12 @@
 """MCP tools for media: presigned upload, completion, listing and deletion (services.media)."""
 
 from pydantic import BaseModel, ConfigDict, Field
-from sandcorp_authkit.tokens import AccessToken
+from sandcorp_kit.mcp.registry import ToolContext, tool
 
 from adapters.storage import StorageNotConfigured
 from content.models import Media
 from documents.validation import JSON
-from mcpserver.tools import ToolError, ToolResult, tool
+from mcpserver.tools import READ, WRITE, ToolError, ToolResult
 from services import media as media_service
 
 
@@ -68,15 +68,18 @@ def _limits() -> str:
 
 
 @tool(
-    "start_upload",
-    "Start a media upload",
-    "Step 1 of 2. Returns a presigned PUT URL (valid 15 minutes): PUT the file bytes to it "
-    "directly, with the returned headers, then call complete_upload. Compress video for the web "
-    "first (short, H.264 mp4). " + _limits(),
-    StartUploadInput,
-    read_only=False,
+    name="start_upload",
+    title="Start a media upload",
+    scope=WRITE,
+    args=StartUploadInput,
+    description=(
+        "Step 1 of 2. Returns a presigned PUT URL (valid 15 minutes): PUT the file bytes to it "
+        "directly, with the returned headers, then call complete_upload. Compress video for the "
+        "web "
+        "first (short, H.264 mp4). " + _limits()
+    ),
 )
-def start_upload(token: AccessToken, args: StartUploadInput) -> ToolResult:
+def start_upload(ctx: ToolContext, args: StartUploadInput) -> ToolResult:
     try:
         ticket = media_service.start_upload(
             args.filename, args.content_type, args.size, is_public=args.is_public
@@ -93,14 +96,16 @@ def start_upload(token: AccessToken, args: StartUploadInput) -> ToolResult:
 
 
 @tool(
-    "complete_upload",
-    "Finish a media upload",
-    "Step 2 of 2: after the PUT, confirm the file arrived with the promised type and size. "
-    "Returns the media (use media_id in block documents). A mismatch discards the upload.",
-    MediaIdInput,
-    read_only=False,
+    name="complete_upload",
+    title="Finish a media upload",
+    scope=WRITE,
+    args=MediaIdInput,
+    description=(
+        "Step 2 of 2: after the PUT, confirm the file arrived with the promised type and size. "
+        "Returns the media (use media_id in block documents). A mismatch discards the upload."
+    ),
 )
-def complete_upload(token: AccessToken, args: MediaIdInput) -> ToolResult:
+def complete_upload(ctx: ToolContext, args: MediaIdInput) -> ToolResult:
     try:
         media = media_service.complete_upload(args.media_id)
     except Media.DoesNotExist as exc:
@@ -111,31 +116,42 @@ def complete_upload(token: AccessToken, args: MediaIdInput) -> ToolResult:
 
 
 @tool(
-    "list_media",
-    "List media",
-    "Uploaded files, newest first: media_id (what block documents reference), type, size and "
-    "the public URL of public ones, and where each is used (in_use, can_delete, used_by: published "
-    "revisions, drafts, live pages). Check it before delete_media.",
-    ListMediaInput,
+    name="list_media",
+    title="List media",
+    scope=READ,
+    args=ListMediaInput,
+    read_only=True,
+    description=(
+        "Uploaded files, newest first: media_id (what block documents reference), type, size and "
+        "the public URL of public ones, and where each is used (in_use, can_delete, used_by: "
+        "published "
+        "revisions, drafts, live pages). Check it before delete_media."
+    ),
 )
-def list_media(token: AccessToken, args: ListMediaInput) -> ToolResult:
+def list_media(ctx: ToolContext, args: ListMediaInput) -> ToolResult:
     items = media_service.list_media(public_only=args.public_only, complete_only=args.complete_only)
     usages = media_service.usage_of([m.pk for m in items])  # one pass for all items
     return {"items": [_media_out(m, usages.get(m.pk, media_service.MediaUsage())) for m in items]}
 
 
 @tool(
-    "delete_media",
-    "Delete a media file",
-    "Delete an uploaded file for good: the row and the bucket object. Cannot be undone. Refused "
-    "while a published proposal revision or a live page (portfolio, published post, profile) "
-    "uses it; the error names where, so remove it from those blocks first (list_media shows the "
-    "usage). A file only drafts use is deleted and the result warns which drafts no longer serve "
-    "it.",
-    MediaIdInput,
-    read_only=False,
+    name="delete_media",
+    title="Delete a media file",
+    scope=WRITE,
+    args=MediaIdInput,
+    destructive=True,
+    description=(
+        "Delete an uploaded file for good: the row and the bucket object. Cannot be undone. "
+        "Refused "
+        "while a published proposal revision or a live page (portfolio, published post, profile) "
+        "uses it; the error names where, so remove it from those blocks first (list_media shows "
+        "the "
+        "usage). A file only drafts use is deleted and the result warns which drafts no longer "
+        "serve "
+        "it."
+    ),
 )
-def delete_media(token: AccessToken, args: MediaIdInput) -> ToolResult:
+def delete_media(ctx: ToolContext, args: MediaIdInput) -> ToolResult:
     try:
         media = Media.objects.get(pk=args.media_id)
     except Media.DoesNotExist as exc:

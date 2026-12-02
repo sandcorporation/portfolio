@@ -1,10 +1,11 @@
 from django.conf import settings
 from django.contrib import admin
-from django.urls import path
+from django.urls import include, path
+from sandcorp_kit.core import views as kit_core_views
+from sandcorp_kit.mcp.http import mcp_urls
 
 from core import github_readme, shell
 from core.api import api
-from mcpserver.views import mcp_endpoint
 from oauth import admin_login as oauth_login
 from oauth.auth import protected_resource_metadata
 
@@ -12,6 +13,10 @@ from oauth.auth import protected_resource_metadata
 admin.site.login = oauth_login.admin_login  # type: ignore[method-assign]
 
 urlpatterns = [
+    # sandcorp-kit liveness only. No `/readyz`: it reads the kit's worker heartbeat, which this
+    # site's worker never writes, so it would answer 503 in production. Gatus, compose and
+    # Jenkins keep `/api/health`.
+    path("healthz", kit_core_views.healthz, name="kit-healthz"),
     # sandcorp-auth login for the admin (before admin.site.urls, whose catch-all would 404 them).
     path(f"{settings.ADMIN_PATH}oauth/login/", oauth_login.start, name="admin_oauth_start"),
     path(
@@ -21,7 +26,7 @@ urlpatterns = [
     path("api/", api.urls),
     # Remote MCP (resource server for sandcorp-auth). RFC 9728 clients may also ask the
     # path-suffixed metadata URL for the /mcp resource, so both answer the same document.
-    path("mcp", mcp_endpoint, name="mcp"),
+    path("", include(mcp_urls())),  # `/mcp`: the kit's Streamable HTTP endpoint
     path(".well-known/oauth-protected-resource", protected_resource_metadata),
     path(".well-known/oauth-protected-resource/mcp", protected_resource_metadata),
     # HTML shell routes: Django fills per-route meta, React takes over in the browser.

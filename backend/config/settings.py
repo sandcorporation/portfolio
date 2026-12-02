@@ -36,17 +36,32 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "core",
     "content",
+    "oauth",
+    "mcpserver",
+    # sandcorp-kit (issue 81): five modules only. `notify`·`jobs`·`sheets`·`ai` stay uninstalled.
+    "sandcorp_kit.core",
+    "sandcorp_kit.audit",
+    "sandcorp_kit.perm",
+    "sandcorp_kit.auth",
+    "sandcorp_kit.mcp",
 ]
 
+# Order as sandcorp-kit asks (its checks warn otherwise): the credential boundary before session
+# and CSRF, then audit, bearer, tenant and scope after the session and message middleware.
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    "sandcorp_kit.auth.middleware.CredentialBoundary",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "sandcorp_kit.audit.middleware.AuditMiddleware",
+    "sandcorp_kit.auth.resource.BearerMiddleware",
+    "sandcorp_kit.core.middleware.TenantMiddleware",
+    "sandcorp_kit.perm.effective.ScopeMiddleware",
     "core.middleware.RuntimeSettingsMiddleware",
 ]
 
@@ -184,6 +199,56 @@ ADMIN_PATH = env("DJANGO_ADMIN_PATH", "admin/").strip("/") + "/"
 # Empty -> only the sandcorp-auth admin login is off (503); the site runs.
 AUTH_CLIENT_ID = env("AUTH_CLIENT_ID").strip()
 AUTH_CLIENT_SECRET = env("AUTH_CLIENT_SECRET").strip()
+
+# sandcorp-kit (issue 81). The site is a resource server for sandcorp-auth: the kit validates
+# its access tokens (single tenant, one owner). Values are code constants, not env: the issuer,
+# JWKS address and `/mcp` audience are fixed by sandcorp-auth (oauth/auth.py has the same ones).
+EMAIL_BACKEND = "sandcorp_kit.core.mail.GuardedBackend"
+from mcpserver.instructions import INSTRUCTIONS  # noqa: E402  # a plain string module
+
+_AUTHORIZATION_SERVER = "https://auth.sandcorp.co.kr"
+_MCP_RESOURCE = "https://sandcorp.co.kr/mcp"
+SANDCORP_KIT = {
+    "TENANCY": "single",
+    # The site sends no mail; the kit check (kit_core.E141) wants the default connection to be
+    # its guard, with the real backend named here.
+    "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+    "AUDIT": {"HASH_CHAIN": True},
+    "AUTH": {
+        "MODES": ["session", "resource_server"],
+        # Only these paths read a bearer token; the public pages ignore an Authorization header
+        # as they always did.
+        "PROTECTED_PATHS": ["/mcp", "/api/admin"],
+        # The scopes the MCP tool table is checked against (`manage.py kit_mcp_tools --check`).
+        # sandcorp-auth is the authorization server; `scope_map` below turns its `admin` into these.
+        "SCOPES": ["portfolio.*"],
+        # First connection of the owner's token: link the existing user (oauth/kit_owner.py).
+        "ON_FIRST_FEDERATED_LOGIN": "oauth.kit_owner.on_first_federated_login",
+        "TRUSTED_ISSUERS": [
+            {
+                "iss": _AUTHORIZATION_SERVER,
+                "jwks_uri": f"{_AUTHORIZATION_SERVER}/.well-known/jwks.json",
+                "audience": _MCP_RESOURCE,
+                # sandcorp-auth signs its access tokens with `typ: JWT` (not RFC 9068's `at+jwt`,
+                # the kit's default); the kit lowercases the header before comparing.
+                "typ": "jwt",
+                # sandcorp-auth signs with EdDSA only (the old authkit check took nothing else);
+                # the kit's default also takes RS256.
+                "algorithms": ["EdDSA"],
+                # The token scope is `admin` alone; the kit's tool scopes are `<resource>.<verb>`.
+                "scope_map": {"admin": ["portfolio.*"]},
+            }
+        ],
+    },
+    "MCP": {
+        "RESOURCE": _MCP_RESOURCE,
+        # Browsers only (a request with an Origin header); native MCP clients send none.
+        "ALLOWED_ORIGINS": ["https://claude.ai"],
+        "SERVER_NAME": "sandcorp-portfolio",
+        "SERVER_VERSION": "0.1.0",
+        "INSTRUCTIONS": INSTRUCTIONS,
+    },
+}
 
 # Static files: whitenoise serves collectstatic output, which includes the Vite build.
 STATIC_URL = "/static/"

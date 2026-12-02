@@ -36,6 +36,30 @@ def test_blog_tools_are_listed_and_only_readers_are_read_only(mcp: McpClient) ->
     assert "block_schema" in by_name["create_post"]["description"]
 
 
+def test_destructive_tools_flagged_blog_tip_short_media(mcp: McpClient) -> None:
+    """Issue 87: deleting a post, tip, short or media file is marked `destructiveHint`; their
+    other write tools (and the upload pair) are plain writes."""
+    listed = cast(Data, mcp.request("tools/list")["result"])
+    by_name = {t["name"]: t for t in listed["tools"]}
+    flagged = {"delete_post", "delete_tip", "delete_short", "delete_media"}
+    for name in flagged:
+        assert by_name[name]["annotations"]["destructiveHint"] is True, name
+        assert by_name[name]["annotations"]["readOnlyHint"] is False, name
+    for name in (
+        "create_post",
+        "update_post",
+        "unpublish_post",
+        "delete_post_block",
+        "publish_tip",
+        "update_short",
+        "start_upload",
+        "complete_upload",
+    ):
+        assert by_name[name]["annotations"]["destructiveHint"] is False, name
+        assert by_name[name]["annotations"]["readOnlyHint"] is False, name
+    assert "confirm_token" not in str(by_name["delete_post"]["inputSchema"])
+
+
 def test_write_publish_and_read_a_post(mcp: McpClient) -> None:
     post = ok(mcp, "create_post", {"title": "MCP로 쓴 글", "tags": ["mcp"]})
     slug = post["slug"]

@@ -17,6 +17,9 @@ from django.urls import clear_url_caches
 from pytest_django.fixtures import Settings
 from sandcorp_authkit.login import code_challenge
 from sandcorp_authkit.testing import SigningKey
+from sandcorp_kit.auth.models import FederatedSubject
+from sandcorp_kit.core.models import Membership
+from sandcorp_kit.perm.models import RoleAssignment
 
 from oauth.auth import RESOURCE
 from tests.site_auth import SiteAuth
@@ -174,6 +177,24 @@ def test_deactivated_owner_user_stays_out(auth_server: SiteAuth) -> None:
     client = Client()
     assert sign_in(client, auth_server).status_code == 403
     assert not signed_in(client)
+    assert Membership.objects.count() == 0  # a refused login makes no kit membership either
+
+
+def test_callback_ensures_owner_membership(auth_server: SiteAuth) -> None:
+    """After a login the owner is an active member of the kit's one tenant with the `owner` role
+    (issue 88); a second login changes nothing, and no `FederatedSubject` row is made here: the
+    kit writes that on the owner's first bearer request."""
+    client = Client()
+    sign_in(client, auth_server)
+    owner = User.objects.get(username="owner")
+    membership = Membership.objects.get()
+    assert (membership.user_id, membership.status) == (owner.pk, Membership.Status.ACTIVE)
+    assert RoleAssignment.objects.get().role.key == "owner"
+    assert FederatedSubject.objects.count() == 0
+
+    sign_in(Client(), auth_server)
+    assert (Membership.objects.count(), RoleAssignment.objects.count()) == (1, 1)
+    assert User.objects.filter(username="owner").count() == 1
 
 
 @pytest.mark.parametrize(

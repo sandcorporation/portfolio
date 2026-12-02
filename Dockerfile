@@ -15,7 +15,8 @@ RUN pnpm build
 # Python deps. mysqlclient has no Linux wheels, so it compiles here against the MariaDB
 # Connector/C headers (`default-libmysqlclient-dev`); the runtime only needs the shared library.
 FROM python:3.14-slim AS pydeps
-# git + openssh-client: sandcorp-authkit is a private git dependency fetched over ssh.
+# git + openssh-client: sandcorp-authkit is a private git dependency fetched over ssh; sandcorp-kit is
+# public and a plain https git dependency (no rewrite needed).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends build-essential pkg-config default-libmysqlclient-dev git openssh-client \
  && rm -rf /var/lib/apt/lists/*
