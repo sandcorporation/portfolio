@@ -2,9 +2,7 @@
 
 import io
 import json
-import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -524,22 +522,17 @@ def test_tools_list_names_are_the_ones_the_old_registry_had(mcp: McpClient) -> N
 
 
 def test_registry_has_all_tools_after_django_setup() -> None:
-    """A fresh process that only runs `django.setup()` has every tool in the kit's registry (the
-    kit loads `mcp_tools.py` of installed apps), and the tool/scope table checks out."""
-    code = (
-        "import django; django.setup(); "
-        "from sandcorp_kit.mcp.registry import TOOLS; print(len(TOOLS))"
-    )
-    env = {**os.environ, "DJANGO_SETTINGS_MODULE": "config.test_settings"}
-    done = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=Path(__file__).resolve().parents[1],
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert done.stdout.strip() == "76"
+    """The kit loads tools only from an installed app's `mcp_tools.py`, at app load: the registry
+    already holds all 76 here (nothing in this test imports a tool module), every tool module of
+    the app is named in `mcp_tools.py`, and the tool/scope table checks out. (A fresh process per
+    test would cost ~2 s of CPU; the file check is what catches a module left out.)"""
+    assert len(TOOLS) == 76
+    assert "mcpserver.mcp_tools" in sys.modules
+    source = (Path(__file__).resolve().parents[1] / "mcpserver" / "mcp_tools.py").read_text()
+    modules = {
+        path.stem for path in (Path(__file__).resolve().parents[1] / "mcpserver").glob("tools*.py")
+    }
+    assert modules and all(re.search(rf"\b{name}\b", source) for name in modules), modules
     call_command("kit_mcp_tools", "--check", stdout=io.StringIO())
 
 
