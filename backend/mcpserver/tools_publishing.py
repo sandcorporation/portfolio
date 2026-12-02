@@ -1,11 +1,10 @@
 """MCP tools for publishing, PDFs, inquiries and view events (thin shells over services)."""
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter
-from sandcorp_authkit.tokens import AccessToken
+from sandcorp_kit.mcp.registry import ToolContext, tool
 
 from documents.validation import JSON
-from mcpserver.compat import tool
-from mcpserver.tools import SlugInput, ToolResult, _failure, many, one
+from mcpserver.tools import READ, WRITE, SlugInput, ToolResult, _failure, many, one
 from services import inquiries, pdf, proposal_events, publishing
 from services.errors import ServiceError
 
@@ -61,116 +60,147 @@ class EventsInput(SlugInput):
 
 
 @tool(
-    "publish",
-    "Publish a proposal",
-    "Freeze the working draft as the next revision (v1, v2, ...) and show it to the customer at "
-    "/p/<slug> now; a PDF is made in the background. The first publication returns access_code "
-    "once; later ones return null (the customer keeps theirs)." + CODE_NOTE + CHOOSE_NOTE,
-    PublishInput,
-    read_only=False,
+    name="publish",
+    title="Publish a proposal",
+    scope=WRITE,
+    args=PublishInput,
+    description=(
+        "Freeze the working draft as the next revision (v1, v2, ...) and show it to the customer "
+        "at "
+        "/p/<slug> now; a PDF is made in the background. The first publication returns access_code "
+        "once; later ones return null (the customer keeps theirs)." + CODE_NOTE + CHOOSE_NOTE
+    ),
 )
-def publish(token: AccessToken, args: PublishInput) -> ToolResult:
+def publish(ctx: ToolContext, args: PublishInput) -> ToolResult:
     return one(lambda: publishing.publish(args.slug, args.code()))
 
 
 @tool(
-    "reissue_access_code",
-    "Reissue the access code",
-    "Replace the customer's access code (the old one stops working). Use when it was lost or "
-    "leaked." + CODE_NOTE + CHOOSE_NOTE,
-    PublishInput,
-    read_only=False,
+    name="reissue_access_code",
+    title="Reissue the access code",
+    scope=WRITE,
+    args=PublishInput,
+    destructive=True,
+    description=(
+        "Replace the customer's access code (the old one stops working). Use when it was lost or "
+        "leaked." + CODE_NOTE + CHOOSE_NOTE
+    ),
 )
-def reissue_access_code(token: AccessToken, args: PublishInput) -> ToolResult:
+def reissue_access_code(ctx: ToolContext, args: PublishInput) -> ToolResult:
     return one(lambda: publishing.reissue_access_code(args.slug, args.code()))
 
 
 @tool(
-    "revoke",
-    "Revoke a proposal",
-    "Take a published proposal back for good: its page answers as if it never existed. To "
-    "revise it, duplicate_proposal and publish the copy.",
-    SlugInput,
-    read_only=False,
+    name="revoke",
+    title="Revoke a proposal",
+    scope=WRITE,
+    args=SlugInput,
+    destructive=True,
+    description=(
+        "Take a published proposal back for good: its page answers as if it never existed. To "
+        "revise it, duplicate_proposal and publish the copy."
+    ),
 )
-def revoke(token: AccessToken, args: SlugInput) -> ToolResult:
+def revoke(ctx: ToolContext, args: SlugInput) -> ToolResult:
     return one(lambda: publishing.revoke(args.slug))
 
 
 @tool(
-    "list_revisions",
-    "List revisions",
-    "A proposal's published revisions, newest first (number, document number, dates).",
-    SlugInput,
+    name="list_revisions",
+    title="List revisions",
+    scope=READ,
+    args=SlugInput,
+    read_only=True,
+    description=(
+        "A proposal's published revisions, newest first (number, document number, dates)."
+    ),
 )
-def list_revisions(token: AccessToken, args: SlugInput) -> ToolResult:
+def list_revisions(ctx: ToolContext, args: SlugInput) -> ToolResult:
     return many(lambda: publishing.list_revisions(args.slug))
 
 
 @tool(
-    "get_revision",
-    "Get a revision",
-    "One published revision with its frozen document. Never includes the access code.",
-    RevisionInput,
+    name="get_revision",
+    title="Get a revision",
+    scope=READ,
+    args=RevisionInput,
+    read_only=True,
+    description=(
+        "One published revision with its frozen document. Never includes the access code."
+    ),
 )
-def get_revision(token: AccessToken, args: RevisionInput) -> ToolResult:
+def get_revision(ctx: ToolContext, args: RevisionInput) -> ToolResult:
     return one(lambda: publishing.get_revision(args.slug, args.number))
 
 
 @tool(
-    "pdf_status",
-    "PDF status",
-    "State of a revision's PDF: pending, running, done or failed (with the error).",
-    PdfInput,
+    name="pdf_status",
+    title="PDF status",
+    scope=READ,
+    args=PdfInput,
+    read_only=True,
+    description=("State of a revision's PDF: pending, running, done or failed (with the error)."),
 )
-def pdf_status(token: AccessToken, args: PdfInput) -> ToolResult:
+def pdf_status(ctx: ToolContext, args: PdfInput) -> ToolResult:
     return one(lambda: pdf.pdf_status(args.slug, args.number))
 
 
 @tool(
-    "retry_pdf",
-    "Retry the PDF",
-    "Make a revision's PDF again from scratch (after a failure, or for a revision published "
-    "before PDFs existed). A running job is refused. Check pdf_status afterwards.",
-    PdfInput,
-    read_only=False,
+    name="retry_pdf",
+    title="Retry the PDF",
+    scope=WRITE,
+    args=PdfInput,
+    description=(
+        "Make a revision's PDF again from scratch (after a failure, or for a revision published "
+        "before PDFs existed). A running job is refused. Check pdf_status afterwards."
+    ),
 )
-def retry_pdf(token: AccessToken, args: PdfInput) -> ToolResult:
+def retry_pdf(ctx: ToolContext, args: PdfInput) -> ToolResult:
     return one(lambda: pdf.retry_revision(args.slug, args.number))
 
 
 @tool(
-    "list_inquiries",
-    "List inquiries",
-    "Inquiries from visitors, newest first, with site and kind (문의/…). unhandled_only hides "
-    "the ones already marked handled.",
-    ListInquiriesInput,
+    name="list_inquiries",
+    title="List inquiries",
+    scope=READ,
+    args=ListInquiriesInput,
+    read_only=True,
+    description=(
+        "Inquiries from visitors, newest first, with site and kind (문의/…). unhandled_only hides "
+        "the ones already marked handled."
+    ),
 )
-def list_inquiries(token: AccessToken, args: ListInquiriesInput) -> ToolResult:
+def list_inquiries(ctx: ToolContext, args: ListInquiriesInput) -> ToolResult:
     return many(
         lambda: inquiries.list_inquiries(unhandled_only=args.unhandled_only, limit=args.limit)
     )
 
 
 @tool(
-    "mark_inquiry_handled",
-    "Mark an inquiry handled",
-    "Record that an inquiry was dealt with (idempotent: keeps the first handled time).",
-    InquiryIdInput,
-    read_only=False,
+    name="mark_inquiry_handled",
+    title="Mark an inquiry handled",
+    scope=WRITE,
+    args=InquiryIdInput,
+    description=(
+        "Record that an inquiry was dealt with (idempotent: keeps the first handled time)."
+    ),
 )
-def mark_inquiry_handled(token: AccessToken, args: InquiryIdInput) -> ToolResult:
+def mark_inquiry_handled(ctx: ToolContext, args: InquiryIdInput) -> ToolResult:
     return one(lambda: inquiries.mark_handled(args.inquiry_id))
 
 
 @tool(
-    "list_proposal_events",
-    "Customer view events",
-    "What the customer did on a proposal, oldest first among the latest `limit`: first view, "
-    "tab switches, PDF downloads, blocked attempts (with revision, time, IP).",
-    EventsInput,
+    name="list_proposal_events",
+    title="Customer view events",
+    scope=READ,
+    args=EventsInput,
+    read_only=True,
+    description=(
+        "What the customer did on a proposal, oldest first among the latest `limit`: first view, "
+        "tab switches, PDF downloads, blocked attempts (with revision, time, IP)."
+    ),
 )
-def list_proposal_events(token: AccessToken, args: EventsInput) -> ToolResult:
+def list_proposal_events(ctx: ToolContext, args: EventsInput) -> ToolResult:
     try:
         rows = proposal_events.list_events(args.slug, args.limit)
     except ServiceError as exc:

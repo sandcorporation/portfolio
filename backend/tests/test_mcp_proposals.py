@@ -78,6 +78,20 @@ def test_every_tool_is_listed_and_only_readers_are_read_only(mcp: McpClient) -> 
         assert by_name[name]["annotations"]["readOnlyHint"] is (name in READ_ONLY), name
 
 
+def test_destructive_tools_flagged(mcp: McpClient) -> None:
+    """Issue 86: the tools that remove or replace something for good say so (`destructiveHint`);
+    nothing is held back (no `confirm`/`approval`), so behaviour is unchanged."""
+    listed = cast(Data, mcp.request("tools/list")["result"])
+    by_name = {t["name"]: t for t in listed["tools"]}
+    flagged = {"delete_block", "delete_tab", "revoke", "reissue_access_code"}
+    for name in flagged:
+        assert by_name[name]["annotations"]["destructiveHint"] is True, name
+        assert by_name[name]["annotations"]["readOnlyHint"] is False, name
+    for name in ("publish", "replace_block", "insert_block", "export_proposal_pdf", "list_clients"):
+        assert by_name[name]["annotations"]["destructiveHint"] is False, name
+    assert "confirm_token" not in str(by_name["revoke"]["inputSchema"])
+
+
 def test_upload_start_then_put_then_complete(
     mcp: McpClient, fake_storage: FakeObjectStorage
 ) -> None:

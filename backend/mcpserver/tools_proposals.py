@@ -3,10 +3,9 @@
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
-from sandcorp_authkit.tokens import AccessToken
+from sandcorp_kit.mcp.registry import ToolContext, tool
 
-from mcpserver.compat import tool
-from mcpserver.tools import SEE_SCHEMA, NoInput, SlugInput, ToolResult, many, one
+from mcpserver.tools import READ, SEE_SCHEMA, WRITE, NoInput, SlugInput, ToolResult, many, one
 from services import pdf, proposals
 
 
@@ -145,43 +144,59 @@ PROPOSAL_SKELETON: list[SkeletonTab] = [
 
 
 @tool(
-    "proposal_guide",
-    "Proposal writing guide",
-    "Read this first, before writing or rewriting a proposal. Returns `guide` (Korean markdown: "
-    "what to check first, the estimate and case tab structure, number sourcing, caveats, tone, "
-    "the pre-publish checklist) and `skeleton` (the recommended block order of each tab as "
-    "{type, purpose}). Then call block_schema for the fields of each block.",
-    NoInput,
+    name="proposal_guide",
+    title="Proposal writing guide",
+    scope=READ,
+    args=NoInput,
+    read_only=True,
+    description=(
+        "Read this first, before writing or rewriting a proposal. Returns `guide` (Korean "
+        "markdown: "
+        "what to check first, the estimate and case tab structure, number sourcing, caveats, tone, "
+        "the pre-publish checklist) and `skeleton` (the recommended block order of each tab as "
+        "{type, purpose}). Then call block_schema for the fields of each block."
+    ),
 )
-def proposal_guide(token: AccessToken, args: NoInput) -> ToolResult:
+def proposal_guide(ctx: ToolContext, args: NoInput) -> ToolResult:
     return ProposalGuide(guide=PROPOSAL_GUIDE, skeleton=PROPOSAL_SKELETON).model_dump(mode="json")
 
 
-@tool("list_clients", "List clients", "Every client: code, name, contact title, memo.", NoInput)
-def list_clients(token: AccessToken, args: NoInput) -> ToolResult:
+@tool(
+    name="list_clients",
+    title="List clients",
+    scope=READ,
+    args=NoInput,
+    read_only=True,
+    description="Every client: code, name, contact title, memo.",
+)
+def list_clients(ctx: ToolContext, args: NoInput) -> ToolResult:
     return many(proposals.list_clients)
 
 
 @tool(
-    "create_client",
-    "Create a client",
-    "Add a customer to write proposals for. code is 2-6 uppercase letters and unique (it shows "
-    "in document numbers).",
-    proposals.NewClient,
-    read_only=False,
+    name="create_client",
+    title="Create a client",
+    scope=WRITE,
+    args=proposals.NewClient,
+    description=(
+        "Add a customer to write proposals for. code is 2-6 uppercase letters and unique (it shows "
+        "in document numbers)."
+    ),
 )
-def create_client(token: AccessToken, args: proposals.NewClient) -> ToolResult:
+def create_client(ctx: ToolContext, args: proposals.NewClient) -> ToolResult:
     return one(lambda: proposals.create_client(args))
 
 
 @tool(
-    "update_client",
-    "Update a client",
-    "Change a client by code. Only the fields you send change; the code never changes.",
-    UpdateClientInput,
-    read_only=False,
+    name="update_client",
+    title="Update a client",
+    scope=WRITE,
+    args=UpdateClientInput,
+    description=(
+        "Change a client by code. Only the fields you send change; the code never changes."
+    ),
 )
-def update_client(token: AccessToken, args: UpdateClientInput) -> ToolResult:
+def update_client(ctx: ToolContext, args: UpdateClientInput) -> ToolResult:
     patch = proposals.ClientPatch.model_validate(
         args.model_dump(exclude={"code"}, exclude_unset=True)
     )
@@ -189,60 +204,74 @@ def update_client(token: AccessToken, args: UpdateClientInput) -> ToolResult:
 
 
 @tool(
-    "list_proposals",
-    "List proposals",
-    "Proposals newest first (no documents): slug, client, title, dates, status "
-    "(draft/published/revoked). Optionally one client's.",
-    ClientCodeInput,
+    name="list_proposals",
+    title="List proposals",
+    scope=READ,
+    args=ClientCodeInput,
+    read_only=True,
+    description=(
+        "Proposals newest first (no documents): slug, client, title, dates, status "
+        "(draft/published/revoked). Optionally one client's."
+    ),
 )
-def list_proposals(token: AccessToken, args: ClientCodeInput) -> ToolResult:
+def list_proposals(ctx: ToolContext, args: ClientCodeInput) -> ToolResult:
     return many(lambda: proposals.list_proposals(args.client_code))
 
 
 @tool(
-    "get_proposal",
-    "Get a proposal",
-    "One proposal with its working document (block document with tabs and block ids).",
-    SlugInput,
+    name="get_proposal",
+    title="Get a proposal",
+    scope=READ,
+    args=SlugInput,
+    read_only=True,
+    description=(
+        "One proposal with its working document (block document with tabs and block ids)."
+    ),
 )
-def get_proposal(token: AccessToken, args: SlugInput) -> ToolResult:
+def get_proposal(ctx: ToolContext, args: SlugInput) -> ToolResult:
     return one(lambda: proposals.get_proposal(args.slug))
 
 
 @tool(
-    "create_proposal",
-    "Create a proposal draft",
-    "New draft for a client. Without `document` it starts with the tabs 견적 제안 and "
-    "회사소개·수행사례. Not visible to the customer until publish." + READ_GUIDE + NOT_SAVED,
-    proposals.NewProposal,
-    read_only=False,
+    name="create_proposal",
+    title="Create a proposal draft",
+    scope=WRITE,
+    args=proposals.NewProposal,
+    description=(
+        "New draft for a client. Without `document` it starts with the tabs 견적 제안 and "
+        "회사소개·수행사례. Not visible to the customer until publish." + READ_GUIDE + NOT_SAVED
+    ),
 )
-def create_proposal(token: AccessToken, args: proposals.NewProposal) -> ToolResult:
+def create_proposal(ctx: ToolContext, args: proposals.NewProposal) -> ToolResult:
     return one(lambda: proposals.create_proposal(args))
 
 
 @tool(
-    "duplicate_proposal",
-    "Duplicate a proposal",
-    "Copy a proposal's working document into a new draft (a new slug), optionally for another "
-    "client. Also the way to revise a revoked proposal.",
-    DuplicateInput,
-    read_only=False,
+    name="duplicate_proposal",
+    title="Duplicate a proposal",
+    scope=WRITE,
+    args=DuplicateInput,
+    description=(
+        "Copy a proposal's working document into a new draft (a new slug), optionally for another "
+        "client. Also the way to revise a revoked proposal."
+    ),
 )
-def duplicate_proposal(token: AccessToken, args: DuplicateInput) -> ToolResult:
+def duplicate_proposal(ctx: ToolContext, args: DuplicateInput) -> ToolResult:
     return one(lambda: proposals.duplicate_proposal(args.slug, args.client_code))
 
 
 @tool(
-    "update_proposal",
-    "Update proposal details",
-    "Change title, subtitle, quote_date, valid_until (null clears it) or platform_mode (외주 "
-    "플랫폼 제출용: hides our company name, contacts and sandcorp addresses) by slug; the "
-    "document has its own tools. Only the fields you send change.",
-    UpdateProposalInput,
-    read_only=False,
+    name="update_proposal",
+    title="Update proposal details",
+    scope=WRITE,
+    args=UpdateProposalInput,
+    description=(
+        "Change title, subtitle, quote_date, valid_until (null clears it) or platform_mode (외주 "
+        "플랫폼 제출용: hides our company name, contacts and sandcorp addresses) by slug; the "
+        "document has its own tools. Only the fields you send change."
+    ),
 )
-def update_proposal(token: AccessToken, args: UpdateProposalInput) -> ToolResult:
+def update_proposal(ctx: ToolContext, args: UpdateProposalInput) -> ToolResult:
     patch = proposals.ProposalPatch.model_validate(
         args.model_dump(exclude={"slug"}, exclude_unset=True)
     )
@@ -250,99 +279,115 @@ def update_proposal(token: AccessToken, args: UpdateProposalInput) -> ToolResult
 
 
 @tool(
-    "replace_document",
-    "Replace the whole document",
-    "Replace a proposal's entire block document (all tabs). Prefer replace_block for small "
-    "edits." + READ_GUIDE + NOT_SAVED,
-    ReplaceDocumentInput,
-    read_only=False,
+    name="replace_document",
+    title="Replace the whole document",
+    scope=WRITE,
+    args=ReplaceDocumentInput,
+    description=(
+        "Replace a proposal's entire block document (all tabs). Prefer replace_block for small "
+        "edits." + READ_GUIDE + NOT_SAVED
+    ),
 )
-def replace_document(token: AccessToken, args: ReplaceDocumentInput) -> ToolResult:
+def replace_document(ctx: ToolContext, args: ReplaceDocumentInput) -> ToolResult:
     return one(lambda: proposals.replace_document(args.slug, args.document))
 
 
 @tool(
-    "replace_block",
-    "Replace one block",
-    "Swap one block in place by its id (same position)." + READ_GUIDE + NOT_SAVED,
-    ReplaceBlockInput,
-    read_only=False,
+    name="replace_block",
+    title="Replace one block",
+    scope=WRITE,
+    args=ReplaceBlockInput,
+    description=("Swap one block in place by its id (same position)." + READ_GUIDE + NOT_SAVED),
 )
-def replace_block(token: AccessToken, args: ReplaceBlockInput) -> ToolResult:
+def replace_block(ctx: ToolContext, args: ReplaceBlockInput) -> ToolResult:
     return one(lambda: proposals.replace_block(args.slug, args.block_id, args.block))
 
 
 @tool(
-    "insert_block",
-    "Insert a block",
-    "Add a block to a tab: at its start, or right after after_block_id. The block needs a "
-    "unique id." + READ_GUIDE + NOT_SAVED,
-    InsertBlockInput,
-    read_only=False,
+    name="insert_block",
+    title="Insert a block",
+    scope=WRITE,
+    args=InsertBlockInput,
+    description=(
+        "Add a block to a tab: at its start, or right after after_block_id. The block needs a "
+        "unique id." + READ_GUIDE + NOT_SAVED
+    ),
 )
-def insert_block(token: AccessToken, args: InsertBlockInput) -> ToolResult:
+def insert_block(ctx: ToolContext, args: InsertBlockInput) -> ToolResult:
     return one(
         lambda: proposals.insert_block(args.slug, args.tab_id, args.block, args.after_block_id)
     )
 
 
 @tool(
-    "delete_block",
-    "Delete a block",
-    "Remove a block by id.",
-    BlockIdInput,
-    read_only=False,
+    name="delete_block",
+    title="Delete a block",
+    scope=WRITE,
+    args=BlockIdInput,
+    destructive=True,
+    description=("Remove a block by id."),
 )
-def delete_block(token: AccessToken, args: BlockIdInput) -> ToolResult:
+def delete_block(ctx: ToolContext, args: BlockIdInput) -> ToolResult:
     return one(lambda: proposals.delete_block(args.slug, args.block_id))
 
 
 @tool(
-    "add_tab",
-    "Add a tab",
-    "Append an empty tab to the proposal; its id is generated unless given.",
-    AddTabInput,
-    read_only=False,
+    name="add_tab",
+    title="Add a tab",
+    scope=WRITE,
+    args=AddTabInput,
+    description=("Append an empty tab to the proposal; its id is generated unless given."),
 )
-def add_tab(token: AccessToken, args: AddTabInput) -> ToolResult:
+def add_tab(ctx: ToolContext, args: AddTabInput) -> ToolResult:
     return one(lambda: proposals.add_tab(args.slug, args.title, args.tab_id))
 
 
 @tool(
-    "delete_tab",
-    "Delete a tab",
-    "Remove a tab and its blocks (the last tab cannot go).",
-    TabIdInput,
-    read_only=False,
+    name="delete_tab",
+    title="Delete a tab",
+    scope=WRITE,
+    args=TabIdInput,
+    destructive=True,
+    description=("Remove a tab and its blocks (the last tab cannot go)."),
 )
-def delete_tab(token: AccessToken, args: TabIdInput) -> ToolResult:
+def delete_tab(ctx: ToolContext, args: TabIdInput) -> ToolResult:
     return one(lambda: proposals.delete_tab(args.slug, args.tab_id))
 
 
-@tool("rename_tab", "Rename a tab", "Change a tab's title.", RenameTabInput, read_only=False)
-def rename_tab(token: AccessToken, args: RenameTabInput) -> ToolResult:
+@tool(
+    name="rename_tab",
+    title="Rename a tab",
+    scope=WRITE,
+    args=RenameTabInput,
+    description="Change a tab's title.",
+)
+def rename_tab(ctx: ToolContext, args: RenameTabInput) -> ToolResult:
     return one(lambda: proposals.rename_tab(args.slug, args.tab_id, args.title))
 
 
 @tool(
-    "reorder_tabs",
-    "Reorder tabs",
-    "Set the tab order: every tab id exactly once.",
-    ReorderTabsInput,
-    read_only=False,
+    name="reorder_tabs",
+    title="Reorder tabs",
+    scope=WRITE,
+    args=ReorderTabsInput,
+    description=("Set the tab order: every tab id exactly once."),
 )
-def reorder_tabs(token: AccessToken, args: ReorderTabsInput) -> ToolResult:
+def reorder_tabs(ctx: ToolContext, args: ReorderTabsInput) -> ToolResult:
     return one(lambda: proposals.reorder_tabs(args.slug, args.tab_ids))
 
 
 @tool(
-    "issue_preview_url",
-    "Preview link",
-    "A temporary link (path on the site) showing the working draft as the customer will see "
-    "it, drafts included. Open it before publish.",
-    SlugInput,
+    name="issue_preview_url",
+    title="Preview link",
+    scope=READ,
+    args=SlugInput,
+    read_only=True,
+    description=(
+        "A temporary link (path on the site) showing the working draft as the customer will see "
+        "it, drafts included. Open it before publish."
+    ),
 )
-def issue_preview_url(token: AccessToken, args: SlugInput) -> ToolResult:
+def issue_preview_url(ctx: ToolContext, args: SlugInput) -> ToolResult:
     return one(lambda: proposals.issue_preview_url(args.slug))
 
 
@@ -355,15 +400,17 @@ class ExportPdfInput(SlugInput):
 
 
 @tool(
-    "export_proposal_pdf",
-    "Export a proposal as PDF",
-    "Render the proposal's current working document (draft or published) as an A4 PDF now and "
-    "return a 10-minute download url with expires_at. With platform_mode (외주 플랫폼 제출용, "
-    "위시켓·크몽) the PDF has no company name, contacts or sandcorp addresses from the server; "
-    "`leaks` lists text in the document that still names us or carries an email / phone number "
-    "— fix those blocks until it is empty. Takes up to about a minute.",
-    ExportPdfInput,
-    read_only=False,
+    name="export_proposal_pdf",
+    title="Export a proposal as PDF",
+    scope=WRITE,
+    args=ExportPdfInput,
+    description=(
+        "Render the proposal's current working document (draft or published) as an A4 PDF now and "
+        "return a 10-minute download url with expires_at. With platform_mode (외주 플랫폼 제출용, "
+        "위시켓·크몽) the PDF has no company name, contacts or sandcorp addresses from the server; "
+        "`leaks` lists text in the document that still names us or carries an email / phone number "
+        "— fix those blocks until it is empty. Takes up to about a minute."
+    ),
 )
-def export_proposal_pdf(token: AccessToken, args: ExportPdfInput) -> ToolResult:
+def export_proposal_pdf(ctx: ToolContext, args: ExportPdfInput) -> ToolResult:
     return one(lambda: pdf.export_draft(args.slug, args.platform_mode))
