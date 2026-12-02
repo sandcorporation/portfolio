@@ -8,7 +8,7 @@ from django.test import Client
 
 from adapters.fake_youtube import FakeYoutube
 from content.models import Short
-from mcpserver.protocol import INSTRUCTIONS
+from mcpserver.instructions import INSTRUCTIONS
 from services import home, shorts
 from services.errors import Conflict, NotFound, Rejected
 from tests.site_auth import SiteAuth

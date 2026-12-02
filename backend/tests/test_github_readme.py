@@ -273,7 +273,7 @@ def test_mcp_updates_github_and_service_url(mcp: McpClient) -> None:
         {"public_projects": [{"name": "a", "url": "https://x.io", "scope": "world"}]},
     ]
     for bad in bad_inputs:
-        assert mcp.call_tool("update_profile", {"github": bad})["isError"] is True
+        mcp.invalid_args("update_profile", {"github": bad})
     assert SiteProfile.load().github["contact_note"] == "연락"  # refused writes saved nothing
 
     created = mcp.call_tool(
@@ -284,7 +284,4 @@ def test_mcp_updates_github_and_service_url(mcp: McpClient) -> None:
     assert PortfolioItem.objects.get(slug="svc").service_url == "https://svc.example"
     mcp.call_tool("update_portfolio", {"slug": "svc", "service_url": ""})
     assert PortfolioItem.objects.get(slug="svc").service_url == ""
-    assert (
-        mcp.call_tool("update_portfolio", {"slug": "svc", "service_url": "javascript:x"})["isError"]
-        is True
-    )
+    mcp.invalid_args("update_portfolio", {"slug": "svc", "service_url": "javascript:x"})

@@ -11,10 +11,10 @@ import pytest
 from django.contrib.auth.models import User
 from django.test import Client
 from pytest_django.fixtures import Settings
+from sandcorp_kit.mcp.registry import TOOLS
 
 from content.models import Inquiry, Service
 from core import public_html
-from mcpserver.tools import TOOLS
 from services import offerings
 from services.errors import Conflict, Rejected
 from tests.site_auth import SiteAuth

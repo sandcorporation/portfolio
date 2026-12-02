@@ -20,7 +20,13 @@ from django.db import connection
 from django.test import override_settings
 from django.utils import timezone
 from pytest_django.fixtures import Settings
+from pytest_django.plugin import DjangoDbBlocker
 from sandcorp_authkit.testing import FakeJwks, FakeTokenEndpoint, FixedClock
+from sandcorp_kit.audit.security import separate_writes
+from sandcorp_kit.audit.testing import forget_committed_security_log
+from sandcorp_kit.auth.jwks import clear_jwks_caches
+from sandcorp_kit.auth.outbound import use_network
+from sandcorp_kit.core.clock import use_clock
 
 from adapters import foresight as foresight_adapter
 from adapters import metrics as metrics_adapter
@@ -36,7 +42,7 @@ from core.vite import _read_manifest
 from documents.validation import JSON
 from oauth import auth
 from services import runtime_settings
-from tests.site_auth import SiteAuth
+from tests.site_auth import KitSiteAuth, SiteAuth
 
 _CPU_SPENT = pytest.StashKey[float]()
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -109,17 +115,20 @@ def fake_storage(monkeypatch: pytest.MonkeyPatch) -> FakeObjectStorage:
 
 
 @pytest.fixture
-def auth_server(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> SiteAuth:
+def auth_server(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, kit_auth: KitSiteAuth, db: None
+) -> SiteAuth:
     """A fake sandcorp-auth: sign tokens with `auth_server.issue()` / `.bearer()`.
 
-    The package's fake JWKS, fixed clock and token endpoint replace the real ones through the
-    `oauth.auth` seams; `AUTH_OWNER_SUB` is `owner` and `AUTH_CLIENT_ID`/`AUTH_CLIENT_SECRET`
-    the registered admin-login client.
+    Two validators read the same token while the site moves to sandcorp-kit (the kit's middleware
+    first, then the old `/mcp` view's authkit check), so the package's fake JWKS signs with the
+    kit fake issuer's key and both share one fixed clock. The package fakes replace the real ones
+    through the `oauth.auth` seams; `AUTH_OWNER_SUB` is `owner` and `AUTH_CLIENT_ID`/
+    `AUTH_CLIENT_SECRET` the registered admin-login client. The kit's own fake is `kit_auth`.
     """
-    clock = FixedClock()
-    jwks = FakeJwks()
+    clock = kit_auth.clock
+    jwks = FakeJwks(kit_auth.signing_key)
     cache = jwks.cache(clock)
-    settings.AUTH_OWNER_SUB = "owner"
     settings.AUTH_CLIENT_ID = "portfolio-admin"
     settings.AUTH_CLIENT_SECRET = "test-client-secret"
     endpoint = FakeTokenEndpoint(jwks, clock, client_id="portfolio-admin")
@@ -127,6 +136,35 @@ def auth_server(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> SiteAuth
     monkeypatch.setattr(auth, "jwks_cache", lambda: cache)
     monkeypatch.setattr(auth, "token_transport", lambda: endpoint)
     return SiteAuth(jwks, endpoint, clock)
+
+
+_security_writes_seen = 0
+
+
+@pytest.fixture(autouse=True)
+def _forget_kit_security_log(django_db_blocker: DjangoDbBlocker) -> None:
+    """The kit writes its security records (refused tokens and so on) on a separate connection,
+    so a test's rollback does not remove them. Clear what an earlier test left before this one;
+    nothing happens when no such write was made."""
+    global _security_writes_seen
+    if separate_writes() == _security_writes_seen:
+        return
+    with django_db_blocker.unblock():
+        forget_committed_security_log()
+    _security_writes_seen = separate_writes()
+
+
+@pytest.fixture
+def kit_auth(settings: Settings) -> Iterator[KitSiteAuth]:
+    """The fake sandcorp-auth for the kit's validator: sign tokens with `kit_auth.issue()` /
+    `.bearer()`. The kit's JWKS fetches go to the fake network (never the real one), its clock is
+    a fixed one, and `AUTH_OWNER_SUB` is `owner`."""
+    settings.AUTH_OWNER_SUB = "owner"
+    auth_fake = KitSiteAuth.create(FixedClock())
+    clear_jwks_caches()
+    with use_network(auth_fake.issuer.network), use_clock(auth_fake.clock):
+        yield auth_fake
+    clear_jwks_caches()
 
 
 @pytest.fixture

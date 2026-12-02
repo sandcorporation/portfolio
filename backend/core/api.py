@@ -5,7 +5,7 @@ from typing import Literal
 from django.http import HttpRequest
 from ninja import NinjaAPI, Schema, Status
 from sandcorp_authkit.django import install_bearer_errors
-from sandcorp_authkit.tokens import AccessToken
+from sandcorp_kit.auth.tokens import AccessToken
 
 from core import health as checks
 from core.admin_api import install_service_errors
@@ -47,6 +47,10 @@ def admin_whoami(request: HttpRequest) -> Whoami:
     """The sandcorp-auth token's identity; the admin API's bearer check in its smallest form."""
     token = request.auth  # type: ignore[attr-defined]  # set by ninja from admin_auth
     assert isinstance(token, AccessToken)
+    # `scopes` is the issuer's own list (`raw_scopes`), not the kit's effective `portfolio.*`.
     return Whoami(
-        sub=token.sub, client_id=token.client_id, scopes=sorted(token.scopes), expires_at=token.exp
+        sub=token.sub,
+        client_id=token.client_id,
+        scopes=sorted(token.raw_scopes),
+        expires_at=token.exp,
     )

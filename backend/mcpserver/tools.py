@@ -1,79 +1,33 @@
 """MCP tools: thin shells over `services/`. A tool validates its input and shapes its output.
 
-Add a tool with `@tool(name, title, description, InputModel)` on a function
-`(token: AccessToken, args: InputModel) -> dict[str, JSON]` (`read_only=False` for tools that
-write). The input model (Pydantic,
-`extra="forbid"`) becomes the tool's `inputSchema`; raise `ToolError` for a failure the caller
-should read (it becomes an `isError` result, not a protocol error).
-Every tool runs behind the `/mcp` bearer check (scope `admin`), so it always has a token.
+Add a tool with the kit's `@tool(name=, scope=, args=InputModel, read_only=, destructive=, title=,
+description=)` on a function `(ctx: ToolContext, args: InputModel) -> dict[str, JSON]`
+(`read_only=False` for tools that write; their body must go through `services/`, the kit refuses a
+handler that saves a model itself). The input model (Pydantic, `extra="forbid"`) becomes the tool's
+`inputSchema`; raise `ToolError` (or a kit error) for a failure the caller should read: it becomes
+an `isError` result, not a protocol error. Every tool runs behind the kit's bearer check and its
+scope check (`portfolio.read` / `portfolio.write`, the `admin` token scope maps to both), so
+`ctx.access` is the verified token. The module `mcp_tools.py` imports every tool module; the kit
+loads tools only from there.
 """
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
-from sandcorp_authkit.tokens import AccessToken
+from sandcorp_kit.core.errors import KitError
+from sandcorp_kit.mcp.registry import ToolContext, tool
 
 from documents.validation import BLOCK_TYPES, JSON
+from mcpserver.errors import ToolError, to_kit_error
 from services import blocks, portfolio, profile
-from services.errors import Conflict, NotFound, Rejected, ServiceError
+from services.errors import ServiceError
 
 type ToolResult = dict[str, JSON]
 
+READ = "portfolio.read"
+WRITE = "portfolio.write"
 
-class ToolError(Exception):
-    """A tool-level failure; the message is shown to the MCP client."""
-
-
-class RegisteredTool(Protocol):
-    @property
-    def name(self) -> str: ...
-
-    def definition(self) -> dict[str, JSON]: ...
-
-    def call(self, token: AccessToken, arguments: dict[str, JSON]) -> ToolResult: ...
-
-
-@dataclass(frozen=True)
-class Tool[M: BaseModel]:
-    name: str
-    title: str
-    description: str
-    input_model: type[M]
-    handler: Callable[[AccessToken, M], ToolResult]
-    read_only: bool = True
-
-    def definition(self) -> dict[str, JSON]:
-        schema: dict[str, JSON] = self.input_model.model_json_schema()
-        schema.pop("title", None)
-        return {
-            "name": self.name,
-            "title": self.title,
-            "description": self.description,
-            "inputSchema": schema,
-            "annotations": {"readOnlyHint": self.read_only},
-        }
-
-    def call(self, token: AccessToken, arguments: dict[str, JSON]) -> ToolResult:
-        return self.handler(token, self.input_model.model_validate(arguments))
-
-
-TOOLS: dict[str, RegisteredTool] = {}
-
-
-def tool[M: BaseModel](
-    name: str, title: str, description: str, input_model: type[M], *, read_only: bool = True
-) -> Callable[[Callable[[AccessToken, M], ToolResult]], Callable[[AccessToken, M], ToolResult]]:
-    def register(
-        handler: Callable[[AccessToken, M], ToolResult],
-    ) -> Callable[[AccessToken, M], ToolResult]:
-        if name in TOOLS:
-            raise ValueError(f"MCP tool {name!r} is registered twice")
-        TOOLS[name] = Tool(name, title, description, input_model, handler, read_only)
-        return handler
-
-    return register
+__all__ = ["ToolError", "ToolResult", "tool"]
 
 
 class NoInput(BaseModel):
@@ -91,44 +45,59 @@ class BlockSchemaInput(BaseModel):
 
 
 @tool(
-    "whoami",
-    "Who am I",
-    "The identity this connection acts as: the token's subject, client and scopes. Writing a "
-    "proposal: proposal_guide (read it first) -> block_schema -> list_clients/create_client -> "
-    "create_proposal -> replace_block/insert_block/add_tab -> issue_preview_url (look at it) -> "
-    "publish (the access code is shown once; give it to the customer separately); for 외주 "
-    "플랫폼(위시켓·크몽) submissions set platform_mode and get the PDF with export_proposal_pdf "
-    "until its leaks are empty. Writing a blog "
-    "post: blog_guide (read it first) -> block_schema -> create_post -> replace_post_block/"
-    "insert_post_block (gallery/video take list_media ids) -> get_post (read it back) -> "
-    "issue_post_preview_url (show the draft) -> publish_post. Writing a development tip: "
-    "tip_guide (read it first) -> create_tip -> update_tip -> issue_tip_preview_url (show the "
-    "draft) -> publish_tip. YouTube Shorts come in from the channel by themselves (every 30 "
-    "minutes); only hide (is_visible), reorder (position) or link them with update_short. "
-    "add_short only puts one up before the sync or brings back a deleted one. Writing a service "
-    "page: service_guide (read it first) -> list_services -> create_service/update_service -> "
-    "issue_service_preview_url (show it) -> publish_service; cards: update_service is_visible/"
-    "position.",
-    NoInput,
+    name="whoami",
+    title="Who am I",
+    scope=READ,
+    args=NoInput,
+    read_only=True,
+    description=(
+        "The identity this connection acts as: the token's subject, client and scopes. Writing a "
+        "proposal: proposal_guide (read it first) -> block_schema -> list_clients/create_client -> "
+        "create_proposal -> replace_block/insert_block/add_tab -> issue_preview_url (look at it) "
+        "-> "
+        "publish (the access code is shown once; give it to the customer separately); for 외주 "
+        "플랫폼(위시켓·크몽) submissions set platform_mode and get the PDF with "
+        "export_proposal_pdf "
+        "until its leaks are empty. Writing a blog "
+        "post: blog_guide (read it first) -> block_schema -> create_post -> replace_post_block/"
+        "insert_post_block (gallery/video take list_media ids) -> get_post (read it back) -> "
+        "issue_post_preview_url (show the draft) -> publish_post. Writing a development tip: "
+        "tip_guide (read it first) -> create_tip -> update_tip -> issue_tip_preview_url (show the "
+        "draft) -> publish_tip. YouTube Shorts come in from the channel by themselves (every 30 "
+        "minutes); only hide (is_visible), reorder (position) or link them with update_short. "
+        "add_short only puts one up before the sync or brings back a deleted one. Writing a "
+        "service "
+        "page: service_guide (read it first) -> list_services -> create_service/update_service -> "
+        "issue_service_preview_url (show it) -> publish_service; cards: update_service is_visible/"
+        "position."
+    ),
 )
-def whoami(token: AccessToken, args: NoInput) -> ToolResult:
+def whoami(ctx: ToolContext, args: NoInput) -> ToolResult:
+    access = ctx.access
+    assert access is not None  # the kit only reaches a tool with a verified token
+    # `scopes` is what sandcorp-auth put in the token (`raw_scopes`), not the effective
+    # `portfolio.*`.
     return {
-        "sub": token.sub,
-        "client_id": token.client_id,
-        "scopes": [scope for scope in sorted(token.scopes)],
-        "expires_at": token.exp,
+        "sub": access.sub,
+        "client_id": access.client_id,
+        "scopes": list(sorted(access.raw_scopes)),
+        "expires_at": access.exp,
     }
 
 
 @tool(
-    "block_schema",
-    "Block schema",
-    "JSON Schema and a valid example for a block type of the block document (portfolio items "
-    "and proposals are tabs of these blocks). Without `type`: every block type with a one-line "
-    "description, plus the whole document schema.",
-    BlockSchemaInput,
+    name="block_schema",
+    title="Block schema",
+    scope=READ,
+    args=BlockSchemaInput,
+    read_only=True,
+    description=(
+        "JSON Schema and a valid example for a block type of the block document (portfolio items "
+        "and proposals are tabs of these blocks). Without `type`: every block type with a one-line "
+        "description, plus the whole document schema."
+    ),
 )
-def block_schema(token: AccessToken, args: BlockSchemaInput) -> ToolResult:
+def block_schema(ctx: ToolContext, args: BlockSchemaInput) -> ToolResult:
     if args.type is None:
         return {
             "block_types": [
@@ -155,15 +124,9 @@ def block_schema(token: AccessToken, args: BlockSchemaInput) -> ToolResult:
 SEE_SCHEMA = "Document fields are block documents: call block_schema first."
 
 
-def _failure(exc: ServiceError) -> ToolError:
+def _failure(exc: ServiceError) -> KitError:
     """A refused write: nothing was saved. Block-path errors become one line each."""
-    if isinstance(exc, Rejected):
-        return ToolError(
-            "저장하지 않았습니다. 고칠 곳:\n" + "\n".join(f"- {line}" for line in exc.lines())
-        )
-    if isinstance(exc, (NotFound, Conflict)):
-        return ToolError(str(exc))
-    return ToolError(f"{type(exc).__name__}: {exc}")
+    return to_kit_error(exc)
 
 
 def one(call: Callable[[], BaseModel]) -> ToolResult:
@@ -209,29 +172,36 @@ class VisibilityInput(SlugInput):
 
 
 @tool(
-    "get_profile",
-    "Get site profile",
-    "The home page profile: tagline (the hero claim), contact fields, availability (the masthead's "
-    '"새 프로젝트 받는 중" and its date), career_started_on and response_promise (the home '
-    "evidence row), business_name / representative / business_number (the public footer, "
-    "which also shows address) and the two block documents (company_intro, ceo_intro).",
-    NoInput,
+    name="get_profile",
+    title="Get site profile",
+    scope=READ,
+    args=NoInput,
+    read_only=True,
+    description=(
+        "The home page profile: tagline (the hero claim), contact fields, availability (the "
+        "masthead's "
+        '"새 프로젝트 받는 중" and its date), career_started_on and response_promise (the home '
+        "evidence row), business_name / representative / business_number (the public footer, "
+        "which also shows address) and the two block documents (company_intro, ceo_intro)."
+    ),
 )
-def get_profile(token: AccessToken, args: NoInput) -> ToolResult:
+def get_profile(ctx: ToolContext, args: NoInput) -> ToolResult:
     return profile.get_profile().model_dump(mode="json")
 
 
 @tool(
-    "update_profile",
-    "Update site profile",
-    'Change the home page profile now (live at /). Only the fields you send change; send "" to '
-    "clear a text field. company_intro and ceo_intro replace the whole document. "
-    + SEE_SCHEMA
-    + " An invalid document is not saved; the error lists block paths.",
-    profile.ProfilePatch,
-    read_only=False,
+    name="update_profile",
+    title="Update site profile",
+    scope=WRITE,
+    args=profile.ProfilePatch,
+    description=(
+        'Change the home page profile now (live at /). Only the fields you send change; send "" to '
+        "clear a text field. company_intro and ceo_intro replace the whole document. "
+        + SEE_SCHEMA
+        + " An invalid document is not saved; the error lists block paths."
+    ),
 )
-def update_profile(token: AccessToken, args: profile.ProfilePatch) -> ToolResult:
+def update_profile(ctx: ToolContext, args: profile.ProfilePatch) -> ToolResult:
     try:
         return profile.update_profile(args).model_dump(mode="json")
     except ServiceError as exc:
@@ -239,23 +209,29 @@ def update_profile(token: AccessToken, args: profile.ProfilePatch) -> ToolResult
 
 
 @tool(
-    "list_portfolio",
-    "List portfolio items",
-    "Every portfolio item in display order, hidden ones included (is_public tells which are "
-    "live). No bodies; use get_portfolio for one.",
-    NoInput,
+    name="list_portfolio",
+    title="List portfolio items",
+    scope=READ,
+    args=NoInput,
+    read_only=True,
+    description=(
+        "Every portfolio item in display order, hidden ones included (is_public tells which are "
+        "live). No bodies; use get_portfolio for one."
+    ),
 )
-def list_portfolio(token: AccessToken, args: NoInput) -> ToolResult:
+def list_portfolio(ctx: ToolContext, args: NoInput) -> ToolResult:
     return {"items": [item.model_dump(mode="json") for item in portfolio.list_summaries()]}
 
 
 @tool(
-    "get_portfolio",
-    "Get a portfolio item",
-    "One portfolio item with its body (block document), hidden or not.",
-    SlugInput,
+    name="get_portfolio",
+    title="Get a portfolio item",
+    scope=READ,
+    args=SlugInput,
+    read_only=True,
+    description=("One portfolio item with its body (block document), hidden or not."),
 )
-def get_portfolio(token: AccessToken, args: SlugInput) -> ToolResult:
+def get_portfolio(ctx: ToolContext, args: SlugInput) -> ToolResult:
     try:
         return portfolio.read_item(args.slug).model_dump(mode="json")
     except ServiceError as exc:
@@ -263,16 +239,19 @@ def get_portfolio(token: AccessToken, args: SlugInput) -> ToolResult:
 
 
 @tool(
-    "create_portfolio",
-    "Create a portfolio item",
-    "Add a portfolio item at the end of the list. It starts hidden: pass is_public=true or call "
-    "set_portfolio_visibility to publish. body is a block document (default: one empty tab). "
-    + SEE_SCHEMA
-    + " cover_media_id must be a finished, public upload. An invalid input is not saved.",
-    CreateInput,
-    read_only=False,
+    name="create_portfolio",
+    title="Create a portfolio item",
+    scope=WRITE,
+    args=CreateInput,
+    description=(
+        "Add a portfolio item at the end of the list. It starts hidden: pass is_public=true or "
+        "call "
+        "set_portfolio_visibility to publish. body is a block document (default: one empty tab). "
+        + SEE_SCHEMA
+        + " cover_media_id must be a finished, public upload. An invalid input is not saved."
+    ),
 )
-def create_portfolio(token: AccessToken, args: CreateInput) -> ToolResult:
+def create_portfolio(ctx: ToolContext, args: CreateInput) -> ToolResult:
     try:
         return portfolio.create_item(args).model_dump(mode="json")
     except ServiceError as exc:
@@ -280,15 +259,17 @@ def create_portfolio(token: AccessToken, args: CreateInput) -> ToolResult:
 
 
 @tool(
-    "update_portfolio",
-    "Update a portfolio item",
-    "Change an item by slug. Only the fields you send change; body replaces the whole block "
-    "document, cover_media_id null removes the cover, new_slug changes the address "
-    "(the old /work/<slug> keeps working as a 301 redirect). " + SEE_SCHEMA,
-    UpdateInput,
-    read_only=False,
+    name="update_portfolio",
+    title="Update a portfolio item",
+    scope=WRITE,
+    args=UpdateInput,
+    description=(
+        "Change an item by slug. Only the fields you send change; body replaces the whole block "
+        "document, cover_media_id null removes the cover, new_slug changes the address "
+        "(the old /work/<slug> keeps working as a 301 redirect). " + SEE_SCHEMA
+    ),
 )
-def update_portfolio(token: AccessToken, args: UpdateInput) -> ToolResult:
+def update_portfolio(ctx: ToolContext, args: UpdateInput) -> ToolResult:
     patch = portfolio.ItemPatch.model_validate(
         args.model_dump(exclude={"slug"}, exclude_unset=True)
     )
@@ -299,13 +280,15 @@ def update_portfolio(token: AccessToken, args: UpdateInput) -> ToolResult:
 
 
 @tool(
-    "reorder_portfolio",
-    "Reorder portfolio items",
-    "Set the display order. Pass every slug (hidden ones too, see list_portfolio) exactly once.",
-    ReorderInput,
-    read_only=False,
+    name="reorder_portfolio",
+    title="Reorder portfolio items",
+    scope=WRITE,
+    args=ReorderInput,
+    description=(
+        "Set the display order. Pass every slug (hidden ones too, see list_portfolio) exactly once."
+    ),
 )
-def reorder_portfolio(token: AccessToken, args: ReorderInput) -> ToolResult:
+def reorder_portfolio(ctx: ToolContext, args: ReorderInput) -> ToolResult:
     try:
         items = portfolio.reorder(args.slugs)
     except ServiceError as exc:
@@ -314,14 +297,16 @@ def reorder_portfolio(token: AccessToken, args: ReorderInput) -> ToolResult:
 
 
 @tool(
-    "set_portfolio_visibility",
-    "Show or hide a portfolio item",
-    "Publish (is_public=true) or hide an item. Hidden items keep their data and disappear from "
-    "the home page, /work/<slug> and the sitemap at once.",
-    VisibilityInput,
-    read_only=False,
+    name="set_portfolio_visibility",
+    title="Show or hide a portfolio item",
+    scope=WRITE,
+    args=VisibilityInput,
+    description=(
+        "Publish (is_public=true) or hide an item. Hidden items keep their data and disappear from "
+        "the home page, /work/<slug> and the sitemap at once."
+    ),
 )
-def set_portfolio_visibility(token: AccessToken, args: VisibilityInput) -> ToolResult:
+def set_portfolio_visibility(ctx: ToolContext, args: VisibilityInput) -> ToolResult:
     try:
         return portfolio.set_visibility(args.slug, args.is_public).model_dump(mode="json")
     except ServiceError as exc:

@@ -14,7 +14,7 @@ from adapters import youtube as youtube_adapter
 from adapters.fake_youtube import FakeYoutube, atom_feed, shorts_page
 from content.models import DismissedShort, Short
 from core.management.commands import pdf_worker
-from mcpserver.protocol import INSTRUCTIONS
+from mcpserver.instructions import INSTRUCTIONS
 from services import shorts
 from tests.site_auth import SiteAuth
 from tests.test_mcp import McpClient

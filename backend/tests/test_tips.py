@@ -11,9 +11,9 @@ from django.core.exceptions import ValidationError
 from django.test import Client
 from django.utils import timezone
 from pytest_django.fixtures import Settings
+from sandcorp_kit.mcp.registry import TOOLS
 
 from content.models import Tip
-from mcpserver.tools import TOOLS
 from services import tips
 from services.errors import Conflict, NotFound
 from tests.site_auth import SiteAuth
@@ -285,6 +285,8 @@ def test_write_preview_publish_and_delete_a_tip(mcp: McpClient, client: Client) 
     assert client.get(f"/tips/{slug}").status_code == 404
     assert ok(mcp, "delete_tip", {"slug": slug}) == {"deleted": slug}
     assert "없습니다" in refused(mcp, "get_tip", {"slug": slug})
-    bad = refused(mcp, "create_tip", {"title": "x", "categories": ["nope"]})
-    assert "categories" in bad
+    # A value the input model refuses never reaches the tool: the kit answers `invalid_args`
+    # (issue 85), naming the field.
+    bad = mcp.invalid_args("create_tip", {"title": "x", "categories": ["nope"]})
+    assert "categories.0" in json.dumps(bad)
     assert json.dumps(ok(mcp, "list_tips", {})["items"]) == "[]"
