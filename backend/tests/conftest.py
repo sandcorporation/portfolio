@@ -118,13 +118,14 @@ def fake_storage(monkeypatch: pytest.MonkeyPatch) -> FakeObjectStorage:
 def auth_server(
     monkeypatch: pytest.MonkeyPatch, settings: Settings, kit_auth: KitSiteAuth, db: None
 ) -> SiteAuth:
-    """A fake sandcorp-auth: sign tokens with `auth_server.issue()` / `.bearer()`.
+    """A fake sandcorp-auth for the operator login (authkit code flow): `auth_server.approve()`
+    plays `/authorize`, `.endpoint` the `/token` call, `.jwks`/`.clock` its keys and time.
 
-    Two validators read the same token while the site moves to sandcorp-kit (the kit's middleware
-    first, then the old `/mcp` view's authkit check), so the package's fake JWKS signs with the
-    kit fake issuer's key and both share one fixed clock. The package fakes replace the real ones
-    through the `oauth.auth` seams; `AUTH_OWNER_SUB` is `owner` and `AUTH_CLIENT_ID`/
-    `AUTH_CLIENT_SECRET` the registered admin-login client. The kit's own fake is `kit_auth`.
+    The package's fake JWKS signs with the kit fake issuer's key and both share one fixed clock,
+    so `auth_server.bearer()` tokens also pass the kit's validator on `/mcp` and `/api/admin`
+    (the kit's own fake is `kit_auth`). The package fakes replace the real ones through the
+    `oauth.auth` seams; `AUTH_OWNER_SUB` is `owner` and `AUTH_CLIENT_ID`/`AUTH_CLIENT_SECRET`
+    the registered admin-login client.
     """
     clock = kit_auth.clock
     jwks = FakeJwks(kit_auth.signing_key)
