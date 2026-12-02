@@ -62,6 +62,13 @@ def test_healthz_and_api_health_coexist(client: Client, monkeypatch: pytest.Monk
     assert client.get("/api/health?scope=ready").status_code == 200
 
 
+def test_readyz_is_not_routed(client: Client) -> None:
+    """The kit's `/readyz` reads a worker heartbeat this site's worker never writes (it would be
+    503 in production), so only `/healthz` is mounted."""
+    assert client.get("/healthz").status_code == 200
+    assert client.get("/readyz").status_code == 404
+
+
 def test_existing_owner_bearer_unchanged(client: Client, auth_server: SiteAuth) -> None:
     listed = client.post(
         "/mcp",

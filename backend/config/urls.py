@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
+from sandcorp_kit.core import views as kit_core_views
 from sandcorp_kit.mcp.http import mcp_urls
 
 from core import github_readme, shell
@@ -12,8 +13,10 @@ from oauth.auth import protected_resource_metadata
 admin.site.login = oauth_login.admin_login  # type: ignore[method-assign]
 
 urlpatterns = [
-    # sandcorp-kit probes (`/healthz`, `/readyz`); Gatus, compose and Jenkins keep `/api/health`.
-    path("", include("sandcorp_kit.core.urls")),
+    # sandcorp-kit liveness only. No `/readyz`: it reads the kit's worker heartbeat, which this
+    # site's worker never writes, so it would answer 503 in production. Gatus, compose and
+    # Jenkins keep `/api/health`.
+    path("healthz", kit_core_views.healthz, name="kit-healthz"),
     # sandcorp-auth login for the admin (before admin.site.urls, whose catch-all would 404 them).
     path(f"{settings.ADMIN_PATH}oauth/login/", oauth_login.start, name="admin_oauth_start"),
     path(

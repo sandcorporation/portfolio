@@ -232,6 +232,9 @@ SANDCORP_KIT = {
                 # sandcorp-auth signs its access tokens with `typ: JWT` (not RFC 9068's `at+jwt`,
                 # the kit's default); the kit lowercases the header before comparing.
                 "typ": "jwt",
+                # sandcorp-auth signs with EdDSA only (the old authkit check took nothing else);
+                # the kit's default also takes RS256.
+                "algorithms": ["EdDSA"],
                 # The token scope is `admin` alone; the kit's tool scopes are `<resource>.<verb>`.
                 "scope_map": {"admin": ["portfolio.*"]},
             }

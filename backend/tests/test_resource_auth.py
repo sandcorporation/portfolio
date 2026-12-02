@@ -7,13 +7,16 @@ the kit's `BearerMiddleware` checks every bearer on `/mcp` and `/api/admin` (its
 """
 
 import socket
+import time
 from typing import TYPE_CHECKING
 
+import jwt
 import pytest
 from django.core.checks import run_checks
 from django.test import Client
 from pytest_django.fixtures import Settings
 from sandcorp_authkit.testing import SigningKey
+from sandcorp_kit.auth.testing import TEST_RSA_KID, fixed_rsa_key, rsa_public_jwk
 
 from tests.site_auth import KitSiteAuth, SiteAuth
 
@@ -352,3 +355,39 @@ def test_no_external_jwks_fetch(
 def test_manage_check_has_no_kit_auth_warnings() -> None:
     messages = run_checks()
     assert [m.id for m in messages if (m.id or "").startswith("kit_auth.")] == []
+
+
+def _rs256_token(kit_auth: KitSiteAuth, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A token the issuer's JWKS vouches for (an RSA key) but signed RS256 instead of EdDSA."""
+    key = fixed_rsa_key()
+    ed_jwks = kit_auth.issuer.jwks()
+    keys = ed_jwks["keys"]
+    assert isinstance(keys, list)
+    both = {"keys": [*keys, rsa_public_jwk(key, TEST_RSA_KID)]}
+    monkeypatch.setattr(kit_auth.issuer, "jwks", lambda: both)
+    now = int(time.time())
+    claims = {
+        "iss": "https://auth.sandcorp.co.kr",
+        "sub": "owner",
+        "aud": "https://sandcorp.co.kr/mcp",
+        "client_id": "test-client",
+        "scope": "admin",
+        "jti": "rs256-token",
+        "iat": now,
+        "exp": now + 600,
+    }
+    return jwt.encode(claims, key, algorithm="RS256", headers={"kid": TEST_RSA_KID, "typ": "JWT"})
+
+
+@pytest.mark.parametrize("path", ["/api/admin/whoami", "/mcp"])
+def test_rs256_signed_token_is_401(
+    client: Client,
+    auth_server: SiteAuth,
+    kit_auth: KitSiteAuth,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    """sandcorp-auth signs with EdDSA only; the trusted issuer must not take another algorithm."""
+    headers = {"Authorization": f"Bearer {_rs256_token(kit_auth, monkeypatch)}"}
+    response = post_mcp(client, headers) if path == "/mcp" else client.get(path, headers=headers)
+    assert_refused(response)
