@@ -219,6 +219,10 @@ SANDCORP_KIT = {
         # Only these paths read a bearer token; the public pages ignore an Authorization header
         # as they always did.
         "PROTECTED_PATHS": ["/mcp", "/api/admin"],
+        # The one resource this site serves (RFC 8707 audience). kit_mcp.W003 (kit 0.3.0+) wants
+        # the `/mcp` entry to sit inside a registered resource; `/api/admin` has none, so the
+        # kit falls back to the issuer's `audience`, which is this same value.
+        "RESOURCES": [_MCP_RESOURCE],
         # The scopes the MCP tool table is checked against (`manage.py kit_mcp_tools --check`).
         # sandcorp-auth is the authorization server; `scope_map` below turns its `admin` into these.
         "SCOPES": ["portfolio.*"],
