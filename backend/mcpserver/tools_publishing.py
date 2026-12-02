@@ -1,10 +1,11 @@
 """MCP tools for publishing, PDFs, inquiries and view events (thin shells over services)."""
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, TypeAdapter
 from sandcorp_authkit.tokens import AccessToken
 
 from documents.validation import JSON
-from mcpserver.tools import SlugInput, ToolResult, _failure, many, one, tool
+from mcpserver.compat import tool
+from mcpserver.tools import SlugInput, ToolResult, _failure, many, one
 from services import inquiries, pdf, proposal_events, publishing
 from services.errors import ServiceError
 
@@ -23,10 +24,15 @@ CHOOSE_NOTE = (
 
 
 class PublishInput(SlugInput):
-    access_code: str | None = Field(
+    # A SecretStr so the kit's tool-call audit (`meta.args`) shows `**********`, not the code the
+    # owner picked for the customer (issue 85).
+    access_code: SecretStr | None = Field(
         default=None,
         description="Your own access code (4-32 characters); empty to generate one.",
     )
+
+    def code(self) -> str | None:
+        return None if self.access_code is None else self.access_code.get_secret_value()
 
 
 class RevisionInput(SlugInput):
@@ -64,7 +70,7 @@ class EventsInput(SlugInput):
     read_only=False,
 )
 def publish(token: AccessToken, args: PublishInput) -> ToolResult:
-    return one(lambda: publishing.publish(args.slug, args.access_code))
+    return one(lambda: publishing.publish(args.slug, args.code()))
 
 
 @tool(
@@ -76,7 +82,7 @@ def publish(token: AccessToken, args: PublishInput) -> ToolResult:
     read_only=False,
 )
 def reissue_access_code(token: AccessToken, args: PublishInput) -> ToolResult:
-    return one(lambda: publishing.reissue_access_code(args.slug, args.access_code))
+    return one(lambda: publishing.reissue_access_code(args.slug, args.code()))
 
 
 @tool(

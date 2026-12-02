@@ -1,9 +1,9 @@
 """sandcorp-auth access tokens at the HTTP boundary: /mcp, the ninja admin API, the metadata.
 
 Rules are sandcorp-auth docs/resource-server-token-validation.md (B*, T*, S*, J*). Since issue 84
-the kit's `BearerMiddleware` checks every bearer on `/mcp` and `/api/admin` first (its answers are
-the `assert_refused` ones); the old `/mcp` view's authkit check follows for the tokens the kit let
-through (no token, missing scope) until issue 85 replaces the view.
+the kit's `BearerMiddleware` checks every bearer on `/mcp` and `/api/admin` (its answers are the
+`assert_refused` ones) and, since issue 85, the kit's MCP endpoint answers `/mcp` itself (no token:
+401 with the `/mcp` metadata address; a token without the tool's scope: 403 on `tools/call`).
 """
 
 import socket
@@ -18,8 +18,11 @@ from sandcorp_authkit.testing import SigningKey
 from tests.site_auth import KitSiteAuth, SiteAuth
 
 META = 'resource_metadata="https://sandcorp.co.kr/.well-known/oauth-protected-resource"'
-NO_TOKEN = f"Bearer {META}"
-INVALID = f'Bearer {META}, error="invalid_token"'  # authkit's form (old `/mcp` view only)
+NO_TOKEN = f"Bearer {META}"  # the admin API's challenge (authkit's form)
+# The kit's `/mcp` challenge points at the metadata document of the `/mcp` resource itself.
+MCP_NO_TOKEN = (
+    'Bearer resource_metadata="https://sandcorp.co.kr/.well-known/oauth-protected-resource/mcp"'
+)
 pytestmark = pytest.mark.django_db  # the kit looks the owner up on every bearer request
 PING = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
 
@@ -74,7 +77,7 @@ def test_no_token_is_401_with_resource_metadata(
 ) -> None:
     response = post_mcp(client, headers)
     assert response.status_code == 401
-    assert response["WWW-Authenticate"] == NO_TOKEN
+    assert response["WWW-Authenticate"] == MCP_NO_TOKEN
 
 
 def test_token_in_query_string_is_ignored(client: Client, auth_server: SiteAuth) -> None:
@@ -82,7 +85,7 @@ def test_token_in_query_string_is_ignored(client: Client, auth_server: SiteAuth)
         f"/mcp?access_token={auth_server.issue()}", PING, content_type="application/json"
     )
     assert response.status_code == 401
-    assert response["WWW-Authenticate"] == NO_TOKEN
+    assert response["WWW-Authenticate"] == MCP_NO_TOKEN
 
 
 def test_bearer_scheme_is_case_insensitive(client: Client, auth_server: SiteAuth) -> None:
@@ -170,9 +173,13 @@ def test_missing_kid_is_401(client: Client, auth_server: SiteAuth) -> None:
 def test_missing_scope_is_403_insufficient_scope(
     client: Client, auth_server: SiteAuth, scope: str
 ) -> None:
-    response = post_mcp(client, auth_server.bearer(scope=scope))
-    assert response.status_code == 403
-    assert response["WWW-Authenticate"] == 'Bearer error="insufficient_scope", scope="admin"'
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_posts"}}
+    response = client.post(
+        "/mcp", call, content_type="application/json", headers=auth_server.bearer(scope=scope)
+    )
+    assert response.status_code == 403  # connecting works; the tool's scope is what is missing
+    assert response["WWW-Authenticate"].startswith('Bearer error="insufficient_scope", ')
+    assert 'scope="portfolio.read"' in response["WWW-Authenticate"]
 
 
 def test_scope_is_a_space_separated_set(client: Client, auth_server: SiteAuth) -> None:

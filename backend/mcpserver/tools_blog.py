@@ -5,7 +5,8 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field
 from sandcorp_authkit.tokens import AccessToken
 
-from mcpserver.tools import SEE_SCHEMA, NoInput, ToolResult, _failure, many, one, tool
+from mcpserver.compat import tool
+from mcpserver.tools import SEE_SCHEMA, NoInput, ToolResult, _failure, many, one
 from mcpserver.tools_proposals import SkeletonBlock, SkeletonTab
 from services import blog
 from services.errors import ServiceError

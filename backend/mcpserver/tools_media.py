@@ -6,7 +6,8 @@ from sandcorp_authkit.tokens import AccessToken
 from adapters.storage import StorageNotConfigured
 from content.models import Media
 from documents.validation import JSON
-from mcpserver.tools import ToolError, ToolResult, tool
+from mcpserver.compat import tool
+from mcpserver.tools import ToolError, ToolResult
 from services import media as media_service
 
 

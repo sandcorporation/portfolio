@@ -4,7 +4,8 @@ each."""
 from pydantic import BaseModel, ConfigDict, Field
 from sandcorp_authkit.tokens import AccessToken
 
-from mcpserver.tools import NoInput, ToolResult, _failure, many, one, tool
+from mcpserver.compat import tool
+from mcpserver.tools import NoInput, ToolResult, _failure, many, one
 from services import shorts
 from services.errors import ServiceError
 

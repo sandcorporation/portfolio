@@ -7,11 +7,11 @@ from typing import Any, cast
 import pytest
 from django.test import Client
 from django.utils import timezone
+from sandcorp_kit.mcp.registry import TOOLS
 
 from adapters.fake_storage import FakeObjectStorage
 from adapters.storage import Bucket
 from content.models import BlogPost, Inquiry, Media, Proposal, ProposalEvent
-from mcpserver.tools import TOOLS
 from services import proposal_events
 from tests.site_auth import SiteAuth
 from tests.test_mcp import McpClient

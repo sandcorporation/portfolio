@@ -1,15 +1,21 @@
 """/mcp over Streamable HTTP (JSON responses): initialize -> tools/list -> tools/call."""
 
+import io
 import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from django.core.management import call_command
 from django.test import Client
+from sandcorp_kit.audit.models import AuditEvent
+from sandcorp_kit.mcp.registry import TOOLS
 
 from documents.validation import BLOCK_TYPES, JSON, validate_document
-from mcpserver.tools import TOOLS
 from services import blocks
 from services.blocks import EXAMPLES
 from services.blog import NewPost
@@ -49,6 +55,13 @@ class McpClient:
         answer: Message = response.json()
         assert answer["id"] == self.next_id
         return answer
+
+    def invalid_args(self, name: str, arguments: Message) -> Message:
+        """The JSON-RPC `invalid_args` error the kit gives arguments the input model refuses."""
+        error = self.request("tools/call", {"name": name, "arguments": arguments})["error"]
+        assert isinstance(error, dict)
+        assert (error["code"], error["message"]) == (-32602, "invalid_args")
+        return error
 
     def call_tool(self, name: str, arguments: Message) -> Message:
         answer = self.request("tools/call", {"name": name, "arguments": arguments})
@@ -132,8 +145,18 @@ def test_block_schema_unknown_type_is_a_tool_error(mcp: McpClient) -> None:
     assert "unknown block type 'hologram'" in json.dumps(result["content"])
 
 
-def test_bad_tool_arguments_are_a_tool_error(mcp: McpClient) -> None:
-    assert mcp.call_tool("whoami", {"extra": 1})["isError"] is True
+def test_bad_tool_arguments_are_invalid_args(mcp: McpClient) -> None:
+    """Issue 85 (S16): the kit answers wrong arguments as a JSON-RPC error, not an `isError`
+    result: an extra field and a wrong type alike, naming the fields."""
+    extra = _obj(mcp.request("tools/call", {"name": "whoami", "arguments": {"extra": 1}})["error"])
+    assert (extra["code"], extra["message"]) == (-32602, "invalid_args")
+    assert extra["data"] == {"error": "invalid_args", "fields": {"extra": ["invalid_args"]}}
+
+    wrong = _obj(
+        mcp.request("tools/call", {"name": "get_portfolio", "arguments": {"slug": 5}})["error"]
+    )
+    assert wrong["code"] == -32602
+    assert _obj(wrong["data"])["fields"] == {"slug": ["invalid_args"]}
 
 
 def test_block_schema_returns_the_steps_schema_and_example(mcp: McpClient) -> None:
@@ -154,7 +177,7 @@ def test_every_block_type_has_a_valid_example() -> None:
 
 
 def test_protocol_errors(mcp: McpClient) -> None:
-    assert mcp.request("nope")["error"] == {"code": -32601, "message": "method not found: nope"}
+    assert mcp.request("nope")["error"] == {"code": -32601, "message": "Method not found: nope"}
     unknown = mcp.request("tools/call", {"name": "rm_rf", "arguments": {}})["error"]
     assert isinstance(unknown, dict) and unknown["code"] == -32602
 
@@ -167,13 +190,12 @@ def test_protocol_errors(mcp: McpClient) -> None:
     assert mcp.send([{"jsonrpc": "2.0", "id": 1, "method": "ping"}]).status_code == 400
 
 
-def test_get_and_delete_are_405_but_still_need_a_token(
-    client: Client, mcp: McpClient, auth_server: SiteAuth
-) -> None:
-    assert client.get("/mcp").status_code == 401
-    response = client.get("/mcp", headers=mcp.headers)
-    assert response.status_code == 405
-    assert response["Allow"] == "POST"
+def test_get_405(client: Client, mcp: McpClient) -> None:
+    """Issue 85 (S18): the kit answers the method first, so a GET is 405 with or without a token."""
+    for headers in ({}, mcp.headers):
+        response = client.get("/mcp", headers=headers)
+        assert response.status_code == 405
+        assert response["Allow"] == "POST"
     assert client.delete("/mcp", headers=mcp.headers).status_code == 405
 
 
@@ -403,3 +425,308 @@ def test_proposal_guide_has_a_figures_section_and_skeleton_slots(mcp: McpClient)
     assert "is_public 입력 false" in guide and "설명용 시안 — 실제 화면 아님" in guide
     assert "그림」 절을 따른다" in guide
     assert "설명용 시안" in str(skeleton)
+
+
+# --- the kit's MCP protocol (issue 85) -------------------------------------------------------
+
+# The 76 tools of the registry before the kit took over, taken from it.
+TOOL_NAMES = frozenset(
+    {
+        "add_short",
+        "add_tab",
+        "block_schema",
+        "blog_guide",
+        "complete_upload",
+        "create_client",
+        "create_portfolio",
+        "create_post",
+        "create_proposal",
+        "create_service",
+        "create_tip",
+        "delete_block",
+        "delete_media",
+        "delete_post",
+        "delete_post_block",
+        "delete_short",
+        "delete_tab",
+        "delete_tip",
+        "duplicate_proposal",
+        "export_proposal_pdf",
+        "get_portfolio",
+        "get_post",
+        "get_profile",
+        "get_proposal",
+        "get_revision",
+        "get_service",
+        "get_tip",
+        "insert_block",
+        "insert_post_block",
+        "issue_post_preview_url",
+        "issue_preview_url",
+        "issue_service_preview_url",
+        "issue_tip_preview_url",
+        "list_clients",
+        "list_inquiries",
+        "list_media",
+        "list_portfolio",
+        "list_posts",
+        "list_proposal_events",
+        "list_proposals",
+        "list_revisions",
+        "list_services",
+        "list_shorts",
+        "list_tips",
+        "mark_inquiry_handled",
+        "pdf_status",
+        "proposal_guide",
+        "publish",
+        "publish_post",
+        "publish_service",
+        "publish_tip",
+        "reissue_access_code",
+        "rename_tab",
+        "reorder_portfolio",
+        "reorder_tabs",
+        "replace_block",
+        "replace_document",
+        "replace_post_block",
+        "retry_pdf",
+        "revoke",
+        "service_guide",
+        "set_portfolio_visibility",
+        "start_upload",
+        "tip_guide",
+        "unpublish_post",
+        "unpublish_service",
+        "unpublish_tip",
+        "update_client",
+        "update_portfolio",
+        "update_post",
+        "update_profile",
+        "update_proposal",
+        "update_service",
+        "update_short",
+        "update_tip",
+        "whoami",
+    }
+)
+
+
+def _text(result: Message) -> str:
+    content = _list(result["content"])
+    return str(_obj(content[0])["text"])
+
+
+def test_tools_list_names_are_the_ones_the_old_registry_had(mcp: McpClient) -> None:
+    listed = _list(_obj(mcp.request("tools/list")["result"])["tools"])
+    assert {str(_obj(tool)["name"]) for tool in listed} == TOOL_NAMES
+    assert len(TOOL_NAMES) == 76
+
+
+def test_registry_has_all_tools_after_django_setup() -> None:
+    """A fresh process that only runs `django.setup()` has every tool in the kit's registry (the
+    kit loads `mcp_tools.py` of installed apps), and the tool/scope table checks out."""
+    code = (
+        "import django; django.setup(); "
+        "from sandcorp_kit.mcp.registry import TOOLS; print(len(TOOLS))"
+    )
+    env = {**os.environ, "DJANGO_SETTINGS_MODULE": "config.test_settings"}
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).resolve().parents[1],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout.strip() == "76"
+    call_command("kit_mcp_tools", "--check", stdout=io.StringIO())
+
+
+def test_unknown_origin_rejected(mcp: McpClient) -> None:
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    mcp.headers["Origin"] = "https://evil.example"
+    refused = mcp.send(ping)
+    assert refused.status_code == 403
+    assert refused.json()["error"] == "origin_forbidden"
+    mcp.headers["Origin"] = "https://claude.ai"
+    assert mcp.send(ping).status_code == 200
+    del mcp.headers["Origin"]  # a native client sends none
+    assert mcp.send(ping).status_code == 200
+
+
+def test_batch_follows_protocol_version(mcp: McpClient) -> None:
+    """Issue 85 (S19): a batch is handled when the version header is missing or 2025-03-26 and
+    refused with 400 for 2025-06-18 and 2025-11-25 (the kit's rule, not the old blanket 400)."""
+    batch = [{"jsonrpc": "2.0", "id": i, "method": "ping"} for i in (1, 2)]
+    for version in (None, "2025-03-26"):
+        mcp.headers.pop("MCP-Protocol-Version", None)
+        if version:
+            mcp.headers["MCP-Protocol-Version"] = version
+        response = mcp.send(batch)
+        assert response.status_code == 200, version
+        assert [answer["id"] for answer in response.json()] == [1, 2]
+    for version in ("2025-06-18", "2025-11-25"):
+        mcp.headers["MCP-Protocol-Version"] = version
+        assert mcp.send(batch).status_code == 400, version
+
+
+def test_scope_challenge_for_login_only_token(client: Client, auth_server: SiteAuth) -> None:
+    """Issue 85 (S15): a token without the owner scope may connect but a tool call is a 403
+    `insufficient_scope` challenge naming the scope."""
+    headers = {**auth_server.bearer(scope="login"), "MCP-Protocol-Version": "2025-06-18"}
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "whoami"}}
+    response = client.post(
+        "/mcp", json.dumps(call), content_type="application/json", headers=headers
+    )
+    assert response.status_code == 403
+    assert 'error="insufficient_scope"' in response["WWW-Authenticate"]
+    assert 'scope="portfolio.read"' in response["WWW-Authenticate"]
+    assert response.json()["error"]["code"] == -32003
+
+
+def test_no_token_and_wrong_audience_are_401_with_resource_metadata(
+    client: Client, auth_server: SiteAuth
+) -> None:
+    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
+    for headers in ({}, auth_server.bearer(aud="https://news.sandcorp.co.kr/mcp")):
+        response = client.post("/mcp", ping, content_type="application/json", headers=headers)
+        assert response.status_code == 401
+        assert "resource_metadata=" in response["WWW-Authenticate"]
+
+
+def test_notification_202(mcp: McpClient) -> None:
+    response = mcp.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    assert response.status_code == 202
+    assert response.content == b""
+
+
+def audit_rows(tool: str) -> list[AuditEvent]:
+    return list(
+        AuditEvent.objects.filter(action="mcp.tool.called", target_id=tool).order_by("at", "id")
+    )
+
+
+def test_each_call_writes_audit_row(mcp: McpClient) -> None:
+    assert audit_rows("list_posts") == []
+    mcp.call_tool("list_posts", {})
+    mcp.call_tool("create_post", {"title": "감사 시험"})
+    for name in ("list_posts", "create_post"):
+        (row,) = audit_rows(name)
+        assert row.meta["outcome"] == "ok"
+        assert row.actor_sub == "owner"
+        assert row.via == "mcp"
+    assert audit_rows("create_post")[0].meta["args"]["title"] == "감사 시험"
+
+
+def _code_leaks(code: str) -> list[AuditEvent]:
+    return [e for e in AuditEvent.objects.all() if code in json.dumps(e.meta, ensure_ascii=False)]
+
+
+def test_publish_and_reissue_do_not_audit_access_code(mcp: McpClient) -> None:
+    from tests.test_proposals import make_draft
+
+    slug = make_draft().slug
+    code = "내가정한-접근코드-7"
+    published = mcp.call_tool("publish", {"slug": slug, "access_code": code})
+    assert published["isError"] is False
+    assert _obj(published["structuredContent"])["access_code"] == code  # shown to the owner once
+    reissued = mcp.call_tool("reissue_access_code", {"slug": slug, "access_code": code + "2"})
+    assert reissued["isError"] is False
+    refused = mcp.call_tool("reissue_access_code", {"slug": slug, "access_code": "1234"})
+    assert refused["isError"] is True  # a refused code (a run) fails after validation too
+    wrong_type = mcp.request(
+        "tools/call", {"name": "publish", "arguments": {"slug": slug, "access_code": 12345678}}
+    )
+    assert "error" in wrong_type  # invalid_args before the tool
+
+    assert sorted(row.meta["outcome"] for row in audit_rows("publish")) == ["invalid_args", "ok"]
+    assert len(audit_rows("reissue_access_code")) == 2
+    for secret in (code, code + "2", "1234", "12345678"):
+        assert _code_leaks(secret) == [], secret
+    for row in audit_rows("publish"):
+        assert row.meta["args"]["access_code"] not in (code, 12345678)
+
+
+def test_publish_input_schema_still_string(mcp: McpClient) -> None:
+    listed = _list(_obj(mcp.request("tools/list")["result"])["tools"])
+    by_name = {str(_obj(tool)["name"]): _obj(tool) for tool in listed}
+    for name in ("publish", "reissue_access_code"):
+        properties = _obj(_obj(by_name[name]["inputSchema"])["properties"])
+        field = _obj(properties["access_code"])
+        types = [_obj(option).get("type") for option in _list(field["anyOf"])]
+        assert types == ["string", "null"], name
+        assert field["description"].startswith("Your own access code")  # type: ignore[attr-defined]
+
+
+def test_whoami_matches_before(mcp: McpClient, auth_server: SiteAuth) -> None:
+    answer = _obj(mcp.call_tool("whoami", {})["structuredContent"])
+    assert answer == {
+        "sub": "owner",
+        "client_id": "test-client",
+        "scopes": ["admin"],  # the token's own scope list (raw_scopes), not `portfolio.*`
+        "expires_at": int(auth_server.clock.now().timestamp()) + 600,
+    }
+
+
+def test_missing_slug_message_preserved(mcp: McpClient) -> None:
+    from services import portfolio
+    from services.errors import NotFound
+
+    with pytest.raises(NotFound) as expected:
+        portfolio.read_item("nope")
+    result = mcp.call_tool("get_portfolio", {"slug": "nope"})
+    assert result["isError"] is True
+    assert _text(result) == str(expected.value)
+    assert _obj(result["structuredContent"])["error"] == "not_found"
+
+
+def test_invalid_document_lines_preserved(mcp: McpClient) -> None:
+    bad: Message = {
+        "tabs": [{"id": "t", "title": "T", "blocks": [{"id": "b", "type": "hologram"}]}]
+    }
+    result = mcp.call_tool("update_profile", {"company_intro": bad})
+    assert result["isError"] is True
+    text = _text(result)
+    assert text.startswith("저장하지 않았습니다. 고칠 곳:\n- ")
+    assert all(line.startswith("- ") for line in text.split("\n")[1:])
+    assert "company_intro" in text
+
+
+def test_missing_media_message_preserved(mcp: McpClient, fake_storage: object) -> None:
+    result = mcp.call_tool("delete_media", {"media_id": 99999})
+    assert (result["isError"], _text(result)) == (True, "미디어 99999번이 없습니다")
+    assert (
+        _text(mcp.call_tool("complete_upload", {"media_id": 99999})) == "미디어 99999번이 없습니다"
+    )
+
+
+def test_upload_rejection_message_preserved(mcp: McpClient, fake_storage: object) -> None:
+    result = mcp.call_tool(
+        "start_upload",
+        {"filename": "a.exe", "content_type": "application/x-msdownload", "size": 3},
+    )
+    assert result["isError"] is True
+    assert _text(result).startswith("업로드를 시작하지 않았습니다: ")
+    assert "올릴 수 없습니다" in _text(result)
+
+
+def test_block_schema_unknown_type_message_preserved(mcp: McpClient) -> None:
+    result = mcp.call_tool("block_schema", {"type": "hologram"})
+    known = ", ".join(sorted(BLOCK_TYPES))
+    assert result["isError"] is True
+    assert _text(result) == f"unknown block type 'hologram'; known types: {known}"
+
+
+def test_rate_limited_is_transient(mcp: McpClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from services import portfolio
+    from services.errors import RateLimited
+
+    def slow(slug: str) -> None:
+        raise RateLimited("잠시 후 다시 시도해 주세요")
+
+    monkeypatch.setattr(portfolio, "read_item", slow)
+    result = mcp.call_tool("get_portfolio", {"slug": "any"})
+    assert result["isError"] is True
+    assert _text(result) == "잠시 후 다시 시도해 주세요"
+    assert _obj(result["structuredContent"])["error"] == "unavailable"

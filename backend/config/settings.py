@@ -37,6 +37,7 @@ INSTALLED_APPS = [
     "core",
     "content",
     "oauth",
+    "mcpserver",
     # sandcorp-kit (issue 81): five modules only. `notify`·`jobs`·`sheets`·`ai` stay uninstalled.
     "sandcorp_kit.core",
     "sandcorp_kit.audit",
@@ -203,6 +204,8 @@ AUTH_CLIENT_SECRET = env("AUTH_CLIENT_SECRET").strip()
 # its access tokens (single tenant, one owner). Values are code constants, not env: the issuer,
 # JWKS address and `/mcp` audience are fixed by sandcorp-auth (oauth/auth.py has the same ones).
 EMAIL_BACKEND = "sandcorp_kit.core.mail.GuardedBackend"
+from mcpserver.instructions import INSTRUCTIONS  # noqa: E402  # a plain string module
+
 _AUTHORIZATION_SERVER = "https://auth.sandcorp.co.kr"
 _MCP_RESOURCE = "https://sandcorp.co.kr/mcp"
 SANDCORP_KIT = {
@@ -216,6 +219,9 @@ SANDCORP_KIT = {
         # Only these paths read a bearer token; the public pages ignore an Authorization header
         # as they always did.
         "PROTECTED_PATHS": ["/mcp", "/api/admin"],
+        # The scopes the MCP tool table is checked against (`manage.py kit_mcp_tools --check`).
+        # sandcorp-auth is the authorization server; `scope_map` below turns its `admin` into these.
+        "SCOPES": ["portfolio.*"],
         # First connection of the owner's token: link the existing user (oauth/kit_owner.py).
         "ON_FIRST_FEDERATED_LOGIN": "oauth.kit_owner.on_first_federated_login",
         "TRUSTED_ISSUERS": [
@@ -237,6 +243,7 @@ SANDCORP_KIT = {
         "ALLOWED_ORIGINS": ["https://claude.ai"],
         "SERVER_NAME": "sandcorp-portfolio",
         "SERVER_VERSION": "0.1.0",
+        "INSTRUCTIONS": INSTRUCTIONS,
     },
 }
 

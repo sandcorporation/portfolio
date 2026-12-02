@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sandcorp_authkit.tokens import AccessToken
 
 from content.models import Inquiry
-from mcpserver.tools import NoInput, ToolResult, many, one, tool
+from mcpserver.compat import tool
+from mcpserver.tools import NoInput, ToolResult, many, one
 from services import offerings
 
 READ_GUIDE = " Before writing or rewriting a service, read service_guide."

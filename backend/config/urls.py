@@ -1,10 +1,10 @@
 from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
+from sandcorp_kit.mcp.http import mcp_urls
 
 from core import github_readme, shell
 from core.api import api
-from mcpserver.views import mcp_endpoint
 from oauth import admin_login as oauth_login
 from oauth.auth import protected_resource_metadata
 
@@ -23,7 +23,7 @@ urlpatterns = [
     path("api/", api.urls),
     # Remote MCP (resource server for sandcorp-auth). RFC 9728 clients may also ask the
     # path-suffixed metadata URL for the /mcp resource, so both answer the same document.
-    path("mcp", mcp_endpoint, name="mcp"),
+    path("", include(mcp_urls())),  # `/mcp`: the kit's Streamable HTTP endpoint
     path(".well-known/oauth-protected-resource", protected_resource_metadata),
     path(".well-known/oauth-protected-resource/mcp", protected_resource_metadata),
     # HTML shell routes: Django fills per-route meta, React takes over in the browser.
