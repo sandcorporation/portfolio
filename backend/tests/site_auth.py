@@ -81,15 +81,23 @@ class KitSiteAuth:
     clock: FixedClock
 
     @classmethod
-    def create(cls, clock: FixedClock, key: SigningKey | None = None) -> KitSiteAuth:
+    def create(cls, clock: FixedClock) -> KitSiteAuth:
         issuer = FakeIssuer(
             auth.AUTHORIZATION_SERVER,
             f"{auth.AUTHORIZATION_SERVER}/.well-known/jwks.json",
             audience=auth.RESOURCE,
         )
-        if key is not None:  # one key for both validators (authkit's and the kit's)
-            issuer.key, issuer.kid = key.private, key.kid
         return cls(issuer, clock)
+
+    @property
+    def signing_key(self) -> SigningKey:
+        """The issuer's current key as an authkit key, so `SiteAuth` tokens verify here too."""
+        return SigningKey(kid=self.issuer.kid, private=self.issuer.key)
+
+    @property
+    def jwks_fetches(self) -> int:
+        """How many times the kit asked for the JWKS."""
+        return len(self.issuer.net.calls)
 
     def issue(self, **claims: object) -> str:
         """An access token (sub `owner`, scope `admin`); `claim=None` drops one."""

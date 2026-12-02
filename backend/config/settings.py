@@ -45,15 +45,22 @@ INSTALLED_APPS = [
     "sandcorp_kit.mcp",
 ]
 
+# Order as sandcorp-kit asks (its checks warn otherwise): the credential boundary before session
+# and CSRF, then audit, bearer, tenant and scope after the session and message middleware.
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
+    "sandcorp_kit.auth.middleware.CredentialBoundary",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "sandcorp_kit.audit.middleware.AuditMiddleware",
+    "sandcorp_kit.auth.resource.BearerMiddleware",
+    "sandcorp_kit.core.middleware.TenantMiddleware",
+    "sandcorp_kit.perm.effective.ScopeMiddleware",
     "core.middleware.RuntimeSettingsMiddleware",
 ]
 
@@ -206,6 +213,9 @@ SANDCORP_KIT = {
     "AUDIT": {"HASH_CHAIN": True},
     "AUTH": {
         "MODES": ["session", "resource_server"],
+        # Only these paths read a bearer token; the public pages ignore an Authorization header
+        # as they always did.
+        "PROTECTED_PATHS": ["/mcp", "/api/admin"],
         # First connection of the owner's token: link the existing user (oauth/kit_owner.py).
         "ON_FIRST_FEDERATED_LOGIN": "oauth.kit_owner.on_first_federated_login",
         "TRUSTED_ISSUERS": [

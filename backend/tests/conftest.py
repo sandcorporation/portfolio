@@ -115,17 +115,20 @@ def fake_storage(monkeypatch: pytest.MonkeyPatch) -> FakeObjectStorage:
 
 
 @pytest.fixture
-def auth_server(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> SiteAuth:
+def auth_server(
+    monkeypatch: pytest.MonkeyPatch, settings: Settings, kit_auth: KitSiteAuth, db: None
+) -> SiteAuth:
     """A fake sandcorp-auth: sign tokens with `auth_server.issue()` / `.bearer()`.
 
-    The package's fake JWKS, fixed clock and token endpoint replace the real ones through the
-    `oauth.auth` seams; `AUTH_OWNER_SUB` is `owner` and `AUTH_CLIENT_ID`/`AUTH_CLIENT_SECRET`
-    the registered admin-login client.
+    Two validators read the same token while the site moves to sandcorp-kit (the kit's middleware
+    first, then the old `/mcp` view's authkit check), so the package's fake JWKS signs with the
+    kit fake issuer's key and both share one fixed clock. The package fakes replace the real ones
+    through the `oauth.auth` seams; `AUTH_OWNER_SUB` is `owner` and `AUTH_CLIENT_ID`/
+    `AUTH_CLIENT_SECRET` the registered admin-login client. The kit's own fake is `kit_auth`.
     """
-    clock = FixedClock()
-    jwks = FakeJwks()
+    clock = kit_auth.clock
+    jwks = FakeJwks(kit_auth.signing_key)
     cache = jwks.cache(clock)
-    settings.AUTH_OWNER_SUB = "owner"
     settings.AUTH_CLIENT_ID = "portfolio-admin"
     settings.AUTH_CLIENT_SECRET = "test-client-secret"
     endpoint = FakeTokenEndpoint(jwks, clock, client_id="portfolio-admin")

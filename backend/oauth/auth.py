@@ -12,13 +12,14 @@ from django.http import HttpRequest, HttpResponse
 from django.views.decorators.http import require_GET
 from sandcorp_authkit.django import (
     AuthNotConfigured,
-    BearerAuth,
     BearerConfig,
     metadata_response,
     require_bearer,
 )
 from sandcorp_authkit.login import LoginConfig, TokenTransport
 from sandcorp_authkit.tokens import JwksCache, SystemClock, http_jwks_fetcher, owner_only
+
+from oauth.kit_bearer import KitAdminAuth
 
 SITE_ORIGIN = "https://sandcorp.co.kr"
 RESOURCE = "https://sandcorp.co.kr/mcp"
@@ -67,7 +68,7 @@ def token_transport() -> TokenTransport | None:
     return None
 
 
-admin_auth = BearerAuth("admin", config=bearer_config)  # ninja: auth=admin_auth
+admin_auth = KitAdminAuth(RESOURCE_METADATA_URL)  # ninja: auth=admin_auth (sandcorp-kit, issue 84)
 require_admin = require_bearer("admin", config=bearer_config)  # Django views
 
 
