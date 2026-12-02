@@ -1,4 +1,6 @@
-"""The fake sandcorp-auth as tests use it: the package's fakes plus this site's resource URL."""
+"""The fake sandcorp-auth as tests use it: `SiteAuth` (authkit fakes: the operator login's
+`/authorize` and `/token`) and `KitSiteAuth` (the kit's `FakeIssuer`). Both sign with one key and
+one clock, so a token from either passes the kit's bearer check."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
