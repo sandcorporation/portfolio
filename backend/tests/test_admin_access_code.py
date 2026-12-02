@@ -14,6 +14,7 @@ from content.models import Proposal
 from services import access_code_box, proposals, publishing
 from tests.test_proposals import admin_form, make_draft
 from tests.test_publishing import act, cache_table, published, screen, shown_code, unlock
+from tests.test_sealed_box import old_seal
 
 __all__ = ["cache_table"]  # autouse fixture: the code check uses the cache
 
@@ -125,7 +126,8 @@ def test_an_old_publication_without_a_sealed_copy_says_it_cannot_be_shown(
 def test_another_secret_key_cannot_open_the_code(admin_client: HttpClient) -> None:
     slug, code = published()
     with override_settings(SECRET_KEY="another-test-only-key"):
-        foreign = access_code_box.seal(code)  # as if SECRET_KEY changed after issuing
+        # sealed the old way, under another SECRET_KEY than the one running now
+        foreign = old_seal(access_code_box.PURPOSE, code)
     Proposal.objects.filter(slug=slug).update(access_code_encrypted=foreign)
 
     html, _ = change_page(admin_client, slug)
