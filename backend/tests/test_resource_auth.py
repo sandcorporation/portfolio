@@ -6,6 +6,7 @@ the kit's `BearerMiddleware` checks every bearer on `/mcp` and `/api/admin` (its
 401 with the `/mcp` metadata address; a token without the tool's scope: 403 on `tools/call`).
 """
 
+import importlib
 import socket
 import time
 from typing import TYPE_CHECKING
@@ -391,3 +392,26 @@ def test_rs256_signed_token_is_401(
     headers = {"Authorization": f"Bearer {_rs256_token(kit_auth, monkeypatch)}"}
     response = post_mcp(client, headers) if path == "/mcp" else client.get(path, headers=headers)
     assert_refused(response)
+
+
+# The old authkit bearer path and the hand-written MCP protocol are gone (issue 89); the kit
+# answers `/mcp` and `/api/admin`, and `oauth.auth` keeps only the operator login and metadata.
+
+
+def test_no_legacy_bearer_import() -> None:
+    from oauth import auth
+
+    for name in ("require_admin", "bearer_config", "BearerConfig", "require_bearer"):
+        assert not hasattr(auth, name)
+    assert callable(auth.login_config) and callable(auth.protected_resource_metadata)
+
+
+def test_no_compat_module() -> None:
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("mcpserver.compat")
+
+
+@pytest.mark.parametrize("module", ["mcpserver.protocol", "mcpserver.views"])
+def test_no_old_mcp_protocol(module: str) -> None:
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module(module)
