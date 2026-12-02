@@ -214,8 +214,13 @@ from mcpserver.instructions import INSTRUCTIONS  # noqa: E402  # a plain string 
 _AUTHORIZATION_SERVER = "https://auth.sandcorp.co.kr"
 # The append-only purge ledger (#91): one JSON line per purged row, outside the database so a
 # restored backup cannot bring a purged person back unnoticed. A folder on a persistent volume of
-# the `worker` container (docker-compose.prod.yml); the kit appends under `_purge-ledger/`.
-PURGE_LEDGER_ROOT = env("PURGE_LEDGER_ROOT", "/var/lib/portfolio/purge")
+# the `worker` container; the kit appends under `_purge-ledger/`. The path is fixed on purpose: it
+# is the mount target in docker-compose.prod.yml (only the host side, `PURGE_LEDGER_DIR`, moves).
+# The kit's local adapter would create a missing folder itself, so `services/retention.py` checks
+# before every run that it exists and (unless `PURGE_LEDGER_REQUIRE_MOUNT=0`, for running outside
+# a container) is a mount point, and refuses to purge otherwise.
+PURGE_LEDGER_ROOT = "/var/lib/portfolio/purge"
+PURGE_LEDGER_REQUIRE_MOUNT = env("PURGE_LEDGER_REQUIRE_MOUNT", "1") != "0"
 _MCP_RESOURCE = "https://sandcorp.co.kr/mcp"
 SANDCORP_KIT = {
     "TENANCY": "single",

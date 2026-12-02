@@ -15,12 +15,17 @@ compose `worker` loop calls it, see `manage.py pdf_worker`). `manage.py prune_pe
 it by hand. Change the periods here and the policy text in services/legal.py together.
 """
 
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from django.conf import settings
 from django.core.cache import cache
 from django.db.models import Q
+from django.utils import timezone
 from sandcorp_kit.core.context import default_tenant, with_tenant
+from sandcorp_kit.core.ext.adapter import Adapter
+from sandcorp_kit.privacy import slots as privacy_slots
 from sandcorp_kit.privacy.retention import RetentionPolicy, register, run_policy
 
 from content.models import Inquiry, ProposalEvent
@@ -64,10 +69,32 @@ class Pruned:
     proposal_events: int  # rows whose IP and User-Agent were blanked
 
 
+class LedgerNotReady(RuntimeError):
+    """The purge ledger folder is missing or not a mounted volume: nothing was purged."""
+
+
+def check_ledger_ready() -> None:
+    """The kit's local ledger adapter `mkdir -p`s its folder, so a missing or unmounted folder
+    would still "work" and the ledger would vanish with the container. Refuse before deleting
+    anything: the folder must already exist and (in the container) be a mount point."""
+    adapter = privacy_slots.ledger.resolve()
+    if not isinstance(adapter, Adapter) or adapter.fake:
+        return  # tests and demos use the kit's in-memory ledger
+    root = adapter.option("ROOT")
+    if not root or not os.path.isdir(root):
+        raise LedgerNotReady("purge ledger folder does not exist; create the volume first")
+    if settings.PURGE_LEDGER_REQUIRE_MOUNT and not os.path.ismount(root):
+        raise LedgerNotReady("purge ledger folder is not a mounted volume")
+
+
 def prune(now: datetime | None = None) -> Pruned:
+    check_ledger_ready()
+    # The kit counts a row as due at `<= at - period`; the rule is "older than a year", a strict
+    # `<`. Datetimes here have microsecond resolution, so one microsecond earlier is the same.
+    at = (now or timezone.now()) - timedelta(microseconds=1)
     with with_tenant(default_tenant()):
-        inquiries = run_policy(INQUIRY_POLICY, now)
-        events = run_policy(PROPOSAL_EVENT_POLICY, now)
+        inquiries = run_policy(INQUIRY_POLICY, at)
+        events = run_policy(PROPOSAL_EVENT_POLICY, at)
     return Pruned(inquiries=inquiries, proposal_events=events)
 
 
