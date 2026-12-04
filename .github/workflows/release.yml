@@ -30,7 +30,7 @@ jobs:
   # 그대로 얹혔다는 뜻), ② PR head 커밋에 github-actions의 `check` 검사(PR 검사 잡)가 success로 있으면 같은 것으로 본다.
   # 하나라도 못 가리거나 어긋나면(PR 없음·직접 push·base가 그 사이 움직여 tree가 다름·API 오류) 건너뛰지 않는다 — 안전 쪽.
   plan:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 3
     permissions:
       contents: read
@@ -75,7 +75,7 @@ jobs:
   cancel-on-check-failure:
     needs: [check]
     if: failure()
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 2
     permissions:
       actions: write
@@ -87,7 +87,7 @@ jobs:
   cancel-on-image-failure:
     needs: [image]
     if: failure()
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 2
     permissions:
       actions: write

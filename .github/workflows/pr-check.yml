@@ -38,6 +38,8 @@ jobs:
       UV_PYTHON_DOWNLOADS: never
       PYTHONDONTWRITEBYTECODE: "1"
       UV_CACHE_DIR: /home/runner/.cache/uv
+      # 정적 검사가 시험과 겹쳐 도는 동안 uv run이 다시 맞추지 않는다(의존성 단계에서 한 번 맞춘다).
+      UV_NO_SYNC: "1"
       PNPM_STORE: /home/runner/.cache/pnpm-store
     steps:
       # 실험 갈래(exp/…)는 병합하지 않는다. 필수 검사인 이 잡에서 막아 main 규칙이 병합을 거절하게 한다.
@@ -66,6 +68,14 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: bash scripts/ci/migrate-guard.sh "origin/$BASE_REF"
 
+      # 워크플로가 바뀐 PR만 actionlint(F9) — 파싱이 깨지면 검사가 아예 안 떠 이유가 안 보인다. 판·sha256 고정 내려받기.
+      - name: 워크플로 검사 (actionlint · 잡 한도 · 쪼개기 금지)
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then bash scripts/ci/actionlint.sh "origin/$BASE_REF"; fi
+          python3 scripts/ci/lint_workflows.py
+        env:
+          BASE_REF: ${{ github.base_ref }}
+
       # 계획(#108): PR이 바꾼 파일이 전부 문서면 아래 무거운 단계를 건너뛴다(필수 검사 `check`는 늘 떠서 초록).
       # 문서의 정의는 scripts/ci/plan.sh 한 곳. workflow_call(release)·push·수동 실행은 늘 전체.
       - name: 계획 (문서만 바뀌었나)
@@ -83,6 +93,8 @@ jobs:
             printf 'heavy=true\nfull=true\ntests=ALL\nfront=\n' >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
+          # 시험 마감(tests/conftest.py): 잡 한도 3분보다 20초 앞 — 잘리기 전에 멈춰 junit 요약을 남긴다.
+          echo "PORTFOLIO_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"
 
       # 시험 DB는 디스크에 쓰지 않는다(#112): 자료 폴더 tmpfs + 이진 로그·performance_schema·디스크 동기화 끔.
       # services:는 command를 못 받으므로 docker run 백그라운드로 띄워 아래 설치와 겹친다. 호스트 네트워크로 127.0.0.1:3306.
@@ -105,15 +117,30 @@ jobs:
         with:
           node-version: "24"
 
+      # pnpm은 corepack 캐시에서(B2): 캐시가 있으면 내려받기 없이 활성화하고 이후 단계는 corepack 망을 끈다.
+      # 못 쓰면(캐시 미스에 느린 망 등) 예전처럼 npm으로 설치한다.
+      - name: 캐시 복원 — corepack
+        if: steps.plan.outputs.heavy == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/node/corepack
+          key: corepack-${{ runner.os }}-pnpm-11.25.0
+
       - name: 도구 (uv · pnpm)
         if: steps.plan.outputs.heavy == 'true'
         run: |
           python -m pip install --disable-pip-version-check uv==0.12.9
-          npm install -g pnpm@11.25.0
+          if corepack enable && timeout 30 corepack install -g pnpm@11.25.0; then
+            echo "COREPACK_ENABLE_NETWORK=0" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=corepack::corepack으로 pnpm을 못 받아 npm으로 설치한다"
+            npm install -g pnpm@11.25.0
+          fi
           # sandcorp-authkit은 공개 저장소다 — ssh 소스를 비밀값 없이 https로 받는다.
           git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
 
       - name: 캐시 복원 — uv
+        id: uvcache
         if: steps.plan.outputs.heavy == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -137,40 +164,51 @@ jobs:
           key: mypy-${{ runner.os }}-${{ hashFiles('backend/uv.lock') }}-${{ github.sha }}
           restore-keys: mypy-${{ runner.os }}-${{ hashFiles('backend/uv.lock') }}-
 
+      # uv 캐시가 정확히 맞지 않으면(mysqlclient 휠이 없다) 빌드 의존성 apt를 배경으로 받아 pnpm 설치·DB 기동과 겹친다(B9).
+      - name: 빌드 의존성 apt (백그라운드, uv 캐시 미스일 때만)
+        if: steps.plan.outputs.heavy == 'true' && steps.uvcache.outputs.cache-hit != 'true'
+        run: |
+          (
+            (sudo apt-get install -yq --no-install-recommends build-essential pkg-config default-libmysqlclient-dev \
+              || (sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends build-essential pkg-config default-libmysqlclient-dev)) \
+              >"$RUNNER_TEMP/apt.log" 2>&1
+            echo $? >"$RUNNER_TEMP/apt.status"
+          ) >/dev/null 2>&1 &
+
       # mysqlclient는 리눅스 휠이 없어 소스에서 빌드한다. uv 캐시(키에 lock 해시)에 빌드한 휠이 남으므로
       # 적중이면 빌드 없이 끝난다 — 빌드 의존성 apt는 첫 시도가 실패할 때만 설치한다(적중 때 apt 0초).
       - name: 의존성
         if: steps.plan.outputs.heavy == 'true'
         run: |
+          # 프론트를 먼저 — 위 배경 apt(캐시 미스일 때)가 그동안 끝난다.
+          (cd frontend && pnpm install --frozen-lockfile --store-dir "$PNPM_STORE")
           cd backend
+          if [ "${UV_CACHE_HIT:-}" != true ]; then
+            for _ in $(seq 1 600); do [ -f "$RUNNER_TEMP/apt.status" ] && break; sleep 0.2; done
+            cat "$RUNNER_TEMP/apt.log" 2>/dev/null | tail -3 || true
+          fi
           if ! uv sync --frozen; then
-            echo "::notice title=빌드 의존성::uv 캐시에 mysqlclient 휠이 없어 apt로 빌드 의존성을 받고 다시 시도한다"
+            echo "::notice title=빌드 의존성::mysqlclient 빌드 의존성이 없어 apt로 받고 다시 시도한다"
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends build-essential pkg-config default-libmysqlclient-dev
             uv sync --frozen
           fi
-          cd ../frontend && pnpm install --frozen-lockfile --store-dir "$PNPM_STORE"
+        env:
+          UV_CACHE_HIT: ${{ steps.uvcache.outputs.cache-hit }}
 
       - name: 시험 DB 권한 (pytest-django가 test_portfolio를 만들고 지운다)
         if: steps.plan.outputs.heavy == 'true'
         run: |
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             docker exec ci-db mysql -uroot -pportfolio-root -e "SELECT 1" >/dev/null 2>&1 && break
             sleep 1
           done
           docker exec ci-db mysql -uroot -pportfolio-root -e "GRANT ALL PRIVILEGES ON \`test\_portfolio\`.* TO 'portfolio'@'%';"
 
-      - name: gen-check
+      # gen-check·lint·typecheck는 시험과 겹쳐 돈다(C3, scripts/ci/static.sh) — 결과는 시험 뒤 「정적 검사 결과」에서 확인.
+      - name: 정적 검사 시작 (백그라운드)
         if: steps.plan.outputs.heavy == 'true'
-        run: make gen-check
-
-      - name: lint
-        if: steps.plan.outputs.heavy == 'true'
-        run: make lint
-
-      - name: typecheck
-        if: steps.plan.outputs.heavy == 'true'
-        run: make typecheck
+        run: bash scripts/ci/static.sh start
 
       # 초안 PR: 바뀐 앱 시험만(scripts/ci/light_select.sh). 고를 것이 없으면 건너뛴다. 전체는 ready_for_review에서.
       - name: 바뀐 앱 시험 (초안)
@@ -179,8 +217,12 @@ jobs:
           TESTS: ${{ steps.plan.outputs.tests }}
           FRONT: ${{ steps.plan.outputs.front }}
         run: |
-          if [ "$TESTS" = "ALL" ]; then (cd backend && uv run pytest -q)
-          elif [ -n "$TESTS" ]; then (cd backend && uv run pytest -q $TESTS); fi
+          if [ "$TESTS" = "ALL" ]; then (cd backend && uv run pytest -q --assert=plain)
+          elif [ -n "$TESTS" ]; then
+            # shellcheck disable=SC2086 # 파일 이름 목록을 공백으로 나눈다
+            (cd backend && uv run pytest -q --assert=plain $TESTS)
+          fi
+          # shellcheck disable=SC2086
           if [ -n "$FRONT" ]; then (cd frontend && pnpm exec vitest related --run $FRONT); fi
 
       - name: 프론트 시험
@@ -191,13 +233,25 @@ jobs:
         if: steps.plan.outputs.full == 'true'
         run: make build-frontend
 
+      # --assert=plain: assert 재작성(시험 모듈 수십 개 컴파일)을 끈다 — 확인하는 것은 같고 실패 메시지의 비교 풀이만 빠진다(E2).
       - name: 백엔드 시험
         if: steps.plan.outputs.full == 'true'
-        run: cd backend && uv run pytest -q
+        run: cd backend && uv run pytest -q --assert=plain --junitxml="$RUNNER_TEMP/junit.xml"
+
+      - name: 느린 시험 (junit 요약)
+        if: always() && steps.plan.outputs.full == 'true'
+        run: |
+          if [ -f "$RUNNER_TEMP/junit.xml" ]; then
+            { echo "### 느린 시험 (본문 CPU 상위)"; python3 scripts/junit-slowest.py "$RUNNER_TEMP/junit.xml" 10 0.3; } | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: 승격 스크립트 시험
         if: steps.plan.outputs.full == 'true'
         run: bash scripts/ci/promote_test.sh && bash scripts/ci/plan_test.sh
+
+      - name: 정적 검사 결과
+        if: always() && steps.plan.outputs.heavy == 'true'
+        run: bash scripts/ci/static.sh wait
 
       # 아래는 main push에서만 — 저장 전 uv 캐시를 CI용으로 줄인다(받은 휠은 빼고 소스에서 빌드한 휠(mysqlclient)은 남김).
       - name: uv 캐시 줄이기
