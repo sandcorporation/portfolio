@@ -4,6 +4,7 @@
   - E4: 모든 잡(재사용 워크플로를 부르는 `uses:` 잡 제외)에 `timeout-minutes`가 있고 3 이하다.
         예외는 아래 EXCEPTIONS에만(대표 결정으로만 늘린다).
   - F6: pr-check.yml에 시험 쪼개기(strategy·matrix·shard·xdist)가 없다 — 시간은 쪼개서가 아니라 줄여서 맞춘다.
+  - B10: Dockerfile·compose의 외부 이미지는 `태그@sha256:…`로 고정돼 있고, mysql digest는 scripts/ci/pinned-images.env와 같다.
   - C1: backend/tests의 `time.sleep(`은 가짜 어댑터의 지연 흉내로 허용 목록에 있는 파일에만 있다.
 """
 
@@ -43,8 +44,38 @@ def jobs_of(text: str) -> dict[str, str]:
     return {k: "\n".join(v) for k, v in out.items()}
 
 
-def check() -> list[str]:
+PIN_FILES = [
+    "Dockerfile",
+    "scripts/ci/check.Dockerfile",
+    "docker-compose.yml",
+    "docker-compose.local.yml",
+    "docker-compose.prod.yml",
+]
+# FROM <ref> [AS x], COPY --from=<ref>, image: <ref> (compose의 ${…} 변수와 빌드 단계 이름은 건너뜀)
+IMAGE_REF = re.compile(r"^\s*(?:FROM(?:\s+--\S+)?\s+|image:\s*|COPY\s+--from=)(\S+)", re.M | re.I)
+
+
+def pin_errors() -> list[str]:
     errors: list[str] = []
+    pinned = dict(
+        line.split("=", 1) for line in (ROOT / "scripts/ci/pinned-images.env").read_text().splitlines()
+        if "=" in line and not line.startswith("#")
+    )
+    for name in PIN_FILES:
+        text = (ROOT / name).read_text()
+        stages = set(re.findall(r"\bAS\s+(\S+)", text, re.I))
+        for ref in IMAGE_REF.findall(text):
+            if ref in stages or ref.startswith("$") or ref == "scratch" or "${" in ref:
+                continue
+            if "@sha256:" not in ref:
+                errors.append(f"{name} — 이미지 {ref} 가 digest로 고정돼 있지 않다(tag@sha256:…)")
+            elif ref.startswith("mysql:") and not ref.endswith(f"{pinned['MYSQL_TAG']}@{pinned['MYSQL_DIGEST']}"):
+                errors.append(f"{name} — {ref} 가 scripts/ci/pinned-images.env 와 다르다")
+    return errors
+
+
+def check() -> list[str]:
+    errors: list[str] = pin_errors()
     for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
         text = wf.read_text()
         for job, body in jobs_of(text).items():

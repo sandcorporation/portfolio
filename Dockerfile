@@ -1,7 +1,7 @@
 # One image: the Vite build is baked in and collected into Django's static files (served by whitenoise).
 # Built as linux/arm64 by GitHub Actions (image.yml, ubuntu-24.04-arm); Jenkins deployment only pulls published images. Also builds on x86 for local checks.
 
-FROM node:24-alpine AS frontend
+FROM node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS frontend
 RUN npm install -g pnpm@11.25.0
 WORKDIR /app/frontend
 COPY frontend/package.json frontend/pnpm-lock.yaml ./
@@ -13,7 +13,7 @@ RUN pnpm build
 
 # Python deps. mysqlclient has no Linux wheels, so it compiles here against the MariaDB
 # Connector/C headers (`default-libmysqlclient-dev`); the runtime only needs the shared library.
-FROM python:3.14-slim AS pydeps
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS pydeps
 # git + openssh-client: sandcorp-authkit is a private git dependency fetched over ssh; sandcorp-kit is
 # public and a plain https git dependency (no rewrite needed).
 RUN apt-get update \
@@ -22,7 +22,7 @@ RUN apt-get update \
 # The deploy key never enters the image: BuildKit forwards the agent (`--mount=type=ssh`) for the
 # one RUN below. known_hosts lives in this build stage only; the runtime stage copies /opt/venv.
 RUN mkdir -p -m 0700 /root/.ssh && ssh-keyscan github.com >> /root/.ssh/known_hosts
-COPY --from=ghcr.io/astral-sh/uv:0.12.9 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.12.9@sha256:8b940d3a9d65bed080436972241af2e21c84b5e8c9193f7014ed71479ee795ff /uv /usr/local/bin/uv
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
@@ -37,7 +37,7 @@ RUN --mount=type=ssh if [ -n "$AUTHKIT_VIA_HTTPS" ]; then \
     fi \
  && uv sync --frozen --no-dev --no-install-project
 
-FROM python:3.14-slim AS runtime
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS runtime
 # libmariadb3: the client library mysqlclient links to.
 # GUNICORN_CMD_ARGS: gunicorn >= 26.2 opens a control socket under $HOME by default; `app` has no
 # home directory (--no-create-home), so every start logged `Control server error: [Errno 13]`.
