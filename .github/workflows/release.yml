@@ -5,7 +5,8 @@
 #   check   pr-check.yml(workflow_call) — PR과 같은 gen-check·lint·typecheck·시험·운영 프론트 빌드. 깨지면 승격이 없다.
 #   image   check와 나란히(서로 기다리지 않음, 산출물을 주고받지 않는다). image.yml(workflow_call) — 이미지마다 matrix 잡 하나, ghcr <이미지>:<sha>.
 #           check가 깨져도 그 sha 이미지는 ghcr에 오를 수 있다 — 운영에 가는 길은 승격(둘 다 초록)뿐이고, ROLLBACK_SHA로 고르는 건 사람의 선택이다.
-#   promote needs check·image. production을 이 sha로 fast-forward만(scripts/ci/promote.sh ff).
+#   plan    이 sha가 PR 검사를 이미 통과했으면 check를 건너뛴다(#112).
+#   promote needs check·image(check는 plan이 건너뛰게 한 경우만 건너뜀 허용). production을 이 sha로 fast-forward만(scripts/ci/promote.sh ff).
 #           production이 이미 더 새 판이면(옛 실행이 늦게 끝남) 실패가 아니라 건너뜀.
 # production은 앞으로만 간다(ruleset: 강제 push·삭제 금지). 되돌리기는 main에 revert PR — 이 흐름을 그대로 탄다.
 # 급하면 Jenkins ROLLBACK_SHA(production은 그대로) — docs/ops/offhost-build.md
@@ -24,10 +25,76 @@ on:
 permissions: {}
 
 jobs:
+  # 같은 sha 되풀이 금지(#112): 이 main 커밋이 PR 검사(check)를 이미 통과한 것과 같은 내용이면 check를 건너뛴다.
+  # 판정: 이 커밋이 병합한 PR을 찾아(commits/<sha>/pulls) ① PR head 커밋의 tree 해시가 이 커밋의 tree와 같고(squash가 base 위에
+  # 그대로 얹혔다는 뜻), ② PR head 커밋에 github-actions의 `check` 검사(PR 검사 잡)가 success로 있으면 같은 것으로 본다.
+  # 하나라도 못 가리거나 어긋나면(PR 없음·직접 push·base가 그 사이 움직여 tree가 다름·API 오류) 건너뛰지 않는다 — 안전 쪽.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    outputs:
+      skip_check: ${{ steps.same.outputs.skip_check }}
+    steps:
+      - id: same
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          skip=false
+          why="판정 못 함"
+          if head=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '[.[]|select(.merged_at!=null and .base.ref=="main")][0].head.sha // empty' 2>/dev/null) && [ -n "$head" ]; then
+            t_main=$(gh api "repos/$REPO/commits/$SHA" --jq .commit.tree.sha 2>/dev/null || true)
+            t_head=$(gh api "repos/$REPO/commits/$head" --jq .commit.tree.sha 2>/dev/null || true)
+            if [ -z "$t_main" ] || [ "$t_main" != "$t_head" ]; then
+              why="tree가 PR head와 다름"
+            else
+              ok=$(gh api "repos/$REPO/commits/$head/check-runs?check_name=check&per_page=100" \
+                --jq '[.check_runs[]|select(.app.slug=="github-actions" and .conclusion=="success")]|length' 2>/dev/null || echo 0)
+              if [ "${ok:-0}" -ge 1 ]; then skip=true; why="PR head $head의 check가 초록이고 tree 같음"; else why="PR head의 check 초록 없음"; fi
+            fi
+          else
+            why="병합한 PR을 못 찾음"
+          fi
+          echo "skip_check=$skip" >> "$GITHUB_OUTPUT"
+          echo "::notice title=check 건너뛰기::$skip — $why"
+
   check:
+    needs: [plan]
+    if: needs.plan.outputs.skip_check != 'true'
     uses: ./.github/workflows/pr-check.yml
     permissions:
       contents: read
+
+  # 병렬 잡 하나가 실패하면 나머지를 바로 취소한다(#112, laurio #1139 방식 — 실행 취소). actions: write는 이 두 잡에만.
+  # check는 재사용 워크플로라 안에 단계를 못 넣어 needs로 지켜본다. 실패한 잡은 그대로 실패로 남고 승격은 건너뛴다.
+  cancel-on-check-failure:
+    needs: [check]
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" || true
+
+  cancel-on-image-failure:
+    needs: [image]
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run cancel "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" || true
 
   image:
     uses: ./.github/workflows/image.yml
@@ -36,7 +103,12 @@ jobs:
       packages: write
 
   promote:
-    needs: [check, image]
+    needs: [plan, check, image]
+    # check는 같은 sha가 PR 검사를 통과했을 때만 건너뛸 수 있다(plan). 그 밖의 건너뜀·실패·취소는 승격하지 않는다.
+    if: >-
+      ${{ !cancelled() && needs.image.result == 'success' &&
+      (needs.check.result == 'success' ||
+      (needs.check.result == 'skipped' && needs.plan.outputs.skip_check == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

@@ -2,6 +2,9 @@
 # PR 검사 계획 — 바뀐 파일 이름을 표준 입력으로 받아 무거운 단계를 돌릴지 정한다(#108).
 # 출력: `heavy=true` | `heavy=false`. 전부 「문서」면 false, 하나라도 문서가 아니거나 목록이 비면 true.
 #
+# 초안 PR(환경변수 DRAFT=true)은 `full=false` — 린트·타입·바뀐 앱 시험만(scripts/ci/light_select.sh), 전체는 ready_for_review에서(#112).
+# DRAFT가 true가 아니면 full=heavy.
+#
 # 「문서」의 정의는 이 파일 한 곳이다:
 #   - docs/** 아래 전부
 #   - *.md 중 시험·빌드·앱이 읽는 것이 아닌 것
@@ -29,3 +32,4 @@ while IFS= read -r f; do
 done
 [ "$seen" -eq 1 ] || heavy=true
 echo "heavy=$heavy"
+if [ "$heavy" = true ] && [ "${DRAFT:-}" != true ]; then echo "full=true"; else echo "full=false"; fi
