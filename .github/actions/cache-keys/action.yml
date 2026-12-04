@@ -6,21 +6,36 @@ description: uv·pnpm·corepack·mypy·시험 DB 템플릿 캐시의 키를 낸�
 outputs:
   corepack:
     description: corepack 캐시 키
-    value: corepack-${{ runner.os }}-pnpm-11.25.0
+    value: ${{ steps.k.outputs.corepack }}
   uv:
     description: uv 내려받기 캐시 키
-    value: uv-${{ runner.os }}-${{ hashFiles('backend/.python-version', 'backend/uv.lock') }}
+    value: ${{ steps.k.outputs.uv }}
   pnpm:
     description: pnpm 저장소 캐시 키
-    value: pnpm-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+    value: ${{ steps.k.outputs.pnpm }}
   mypy_prefix:
     description: mypy 캐시 키 앞부분(뒤에 sha를 붙여 저장, 복원은 이 앞부분으로)
-    value: mypy-${{ runner.os }}-${{ hashFiles('backend/uv.lock') }}-
+    value: ${{ steps.k.outputs.mypy_prefix }}
   db_template:
     description: 시험 DB 템플릿 캐시 키(마이그레이션 파일·uv.lock·MySQL 이미지 digest)
-    value: db-template-${{ runner.os }}-${{ hashFiles('backend/**/migrations/*.py', 'backend/uv.lock', 'scripts/ci/pinned-images.env') }}
+    value: ${{ steps.k.outputs.db_template }}
 runs:
   using: composite
   steps:
-    - shell: bash
-      run: echo "캐시 키 계산됨"
+    # hashFiles는 outputs 식에서 못 쓰고 단계 안에서만 쓴다.
+    - id: k
+      shell: bash
+      env:
+        OS: ${{ runner.os }}
+        H_UV: ${{ hashFiles('backend/.python-version', 'backend/uv.lock') }}
+        H_PNPM: ${{ hashFiles('frontend/pnpm-lock.yaml') }}
+        H_LOCK: ${{ hashFiles('backend/uv.lock') }}
+        H_TPL: ${{ hashFiles('backend/**/migrations/*.py', 'backend/uv.lock', 'scripts/ci/pinned-images.env') }}
+      run: |
+        {
+          echo "corepack=corepack-$OS-pnpm-11.25.0"
+          echo "uv=uv-$OS-$H_UV"
+          echo "pnpm=pnpm-$OS-$H_PNPM"
+          echo "mypy_prefix=mypy-$OS-$H_LOCK-"
+          echo "db_template=db-template-$OS-$H_TPL"
+        } >> "$GITHUB_OUTPUT"
