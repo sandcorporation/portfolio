@@ -264,7 +264,7 @@ jobs:
 
       - name: 승격 스크립트 시험
         if: steps.plan.outputs.full == 'true'
-        run: bash scripts/ci/promote_test.sh && bash scripts/ci/plan_test.sh && bash scripts/ci/db_test.sh && bash scripts/ci/mirror_test.sh
+        run: bash scripts/ci/promote_test.sh && bash scripts/ci/plan_test.sh && bash scripts/ci/db_test.sh && bash scripts/ci/mirror_test.sh && bash scripts/ci/image_inputs_test.sh
 
       - name: 정적 검사 결과
         if: always() && steps.plan.outputs.heavy == 'true'
