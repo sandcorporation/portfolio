@@ -69,6 +69,7 @@ jobs:
     uses: ./.github/workflows/pr-check.yml
     permissions:
       contents: read
+      packages: read
 
   # 병렬 잡 하나가 실패하면 나머지를 바로 취소한다(#112, laurio #1139 방식 — 실행 취소). actions: write는 이 두 잡에만.
   # check는 재사용 워크플로라 안에 단계를 못 넣어 needs로 지켜본다. 실패한 잡은 그대로 실패로 남고 승격은 건너뛴다.

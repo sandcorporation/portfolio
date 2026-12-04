@@ -20,6 +20,8 @@ on:
 
 permissions:
   contents: read
+  # ghcr 미러의 시험 DB 이미지를 받는다(B10, scripts/ci/db.sh). 읽기뿐 — 못 받으면 Docker Hub 의 같은 digest.
+  packages: read
 
 concurrency:
   # PR은 번호마다 새 push가 옛 실행을 끊는다. main(workflow_call)은 커밋마다 따로 — 끊기면 그 sha의 승격 실행이 취소로 끝난다.
@@ -41,6 +43,9 @@ jobs:
       # 정적 검사가 시험과 겹쳐 도는 동안 uv run이 다시 맞추지 않는다(의존성 단계에서 한 번 맞춘다).
       UV_NO_SYNC: "1"
       PNPM_STORE: /home/runner/.cache/pnpm-store
+      # 마이그레이션 적용본 템플릿(A3, backend/tests/db_template.py): 덤프가 있으면 되살리고 migrate 는 확인만 한다.
+      PORTFOLIO_DB_TEMPLATE: /home/runner/.cache/portfolio-db-template/tpl.sql
+      PORTFOLIO_DB_CLI: docker exec -i ci-db
     steps:
       # 실험 갈래(exp/…)는 병합하지 않는다. 필수 검사인 이 잡에서 막아 main 규칙이 병합을 거절하게 한다.
       # 갈래 이름은 env로만 넘긴다(스크립트에 직접 끼우지 않는다).
@@ -98,15 +103,13 @@ jobs:
           echo "PORTFOLIO_TEST_DEADLINE=$(( $(date +%s) + 160 ))" >> "$GITHUB_ENV"
 
       # 시험 DB는 디스크에 쓰지 않는다(#112): 자료 폴더 tmpfs + 이진 로그·performance_schema·디스크 동기화 끔.
-      # services:는 command를 못 받으므로 docker run 백그라운드로 띄워 아래 설치와 겹친다. 호스트 네트워크로 127.0.0.1:3306.
+      # 이미지는 ghcr 미러에서 digest로(B10, scripts/ci/db.sh·pinned-images.env). 백그라운드로 띄워 아래 설치와 겹친다.
       - name: 시험 DB 띄우기 (백그라운드, tmpfs)
         if: steps.plan.outputs.heavy == 'true'
-        run: |
-          (docker run -d --name ci-db --network host --tmpfs /var/lib/mysql \
-            -e MYSQL_DATABASE=portfolio -e MYSQL_USER=portfolio -e MYSQL_PASSWORD=portfolio \
-            -e MYSQL_ROOT_PASSWORD=portfolio-root mysql:26.10.0 \
-            --skip-log-bin --performance-schema=OFF --innodb-flush-log-at-trx-commit=0 \
-            --innodb-doublewrite=OFF --skip-name-resolve >"$RUNNER_TEMP/ci-db.log" 2>&1 &)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
+        run: bash scripts/ci/db.sh start
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: steps.plan.outputs.heavy == 'true'
@@ -197,14 +200,18 @@ jobs:
         env:
           UV_CACHE_HIT: ${{ steps.uvcache.outputs.cache-hit }}
 
-      - name: 시험 DB 권한 (pytest-django가 test_portfolio를 만들고 지운다)
+      - name: 시험 DB 준비 기다리기 · 권한 (pytest-django가 test_portfolio를 만들고 지운다)
         if: steps.plan.outputs.heavy == 'true'
-        run: |
-          for _ in $(seq 1 60); do
-            docker exec ci-db mysql -uroot -pportfolio-root -e "SELECT 1" >/dev/null 2>&1 && break
-            sleep 1
-          done
-          docker exec ci-db mysql -uroot -pportfolio-root -e "GRANT ALL PRIVILEGES ON \`test\_portfolio\`.* TO 'portfolio'@'%';"
+        run: bash scripts/ci/db.sh wait
+
+      # 마이그레이션 적용본 덤프(A3): 키는 마이그레이션 파일·uv.lock(키트 마이그레이션)·MySQL 이미지 digest의 해시. PR은 복원만(B1).
+      - name: 캐시 복원 — 시험 DB 템플릿
+        id: tplcache
+        if: steps.plan.outputs.heavy == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.cache/portfolio-db-template
+          key: db-template-${{ runner.os }}-${{ hashFiles('backend/**/migrations/*.py', 'backend/uv.lock', 'scripts/ci/pinned-images.env') }}
 
       # gen-check·lint·typecheck는 시험과 겹쳐 돈다(C3, scripts/ci/static.sh) — 결과는 시험 뒤 「정적 검사 결과」에서 확인.
       - name: 정적 검사 시작 (백그라운드)
@@ -237,7 +244,11 @@ jobs:
       # --assert=plain: assert 재작성(시험 모듈 수십 개 컴파일)을 끈다 — 확인하는 것은 같고 실패 메시지의 비교 풀이만 빠진다(E2).
       - name: 백엔드 시험
         if: steps.plan.outputs.full == 'true'
-        run: cd backend && uv run pytest -q --assert=plain --junitxml="$RUNNER_TEMP/junit.xml"
+        # --random-order(E2): 시험 순서에 기대는 시험을 PR에서 잡는다. 시드는 실행 번호라 로그 머리에 보이고, 실패하면
+        # `--random-order-seed=<번호>`로 같은 순서를 다시 만든다. 로컬·초안 칸은 원래 순서 그대로.
+        run: >-
+          cd backend && uv run pytest -q --assert=plain --random-order --random-order-seed="$GITHUB_RUN_ID"
+          --junitxml="$RUNNER_TEMP/junit.xml"
 
       - name: 느린 시험 (junit 요약)
         if: always() && steps.plan.outputs.full == 'true'
@@ -248,7 +259,7 @@ jobs:
 
       - name: 승격 스크립트 시험
         if: steps.plan.outputs.full == 'true'
-        run: bash scripts/ci/promote_test.sh && bash scripts/ci/plan_test.sh
+        run: bash scripts/ci/promote_test.sh && bash scripts/ci/plan_test.sh && bash scripts/ci/db_test.sh && bash scripts/ci/mirror_test.sh
 
       - name: 정적 검사 결과
         if: always() && steps.plan.outputs.heavy == 'true'
@@ -285,6 +296,13 @@ jobs:
         with:
           path: ${{ env.PNPM_STORE }}
           key: pnpm-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+
+      - name: 캐시 저장 — 시험 DB 템플릿
+        if: github.event_name == 'push' && steps.plan.outputs.heavy == 'true' && steps.tplcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.cache/portfolio-db-template
+          key: db-template-${{ runner.os }}-${{ hashFiles('backend/**/migrations/*.py', 'backend/uv.lock', 'scripts/ci/pinned-images.env') }}
 
       - name: 캐시 저장 — mypy
         if: github.event_name == 'push'

@@ -81,7 +81,7 @@ services:
   # this one is reachable only on the compose network (no host port) and needs a token.
   # The tag is pinned (same as the shared one); the image is multi-arch (amd64, arm64).
   renderer:
-    image: ghcr.io/browserless/chromium:v2.30.0
+    image: ghcr.io/browserless/chromium:v2.30.0@sha256:fff459f273219927b6ae0e595144b27394738de3ef3e09a4f0321e28fcb686c9
     environment:
       TOKEN: ${PDF_RENDERER_TOKEN:-}
       CONCURRENT: "1"

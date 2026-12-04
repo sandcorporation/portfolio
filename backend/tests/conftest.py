@@ -8,6 +8,7 @@ import importlib
 import json
 import os
 import resource
+import socket
 import time
 from collections.abc import Generator, Iterator
 from pathlib import Path
@@ -17,7 +18,7 @@ from _pytest.reports import TestReport
 from _pytest.runner import CallInfo
 from django.core.management.color import no_style
 from django.db import connection
-from django.test import override_settings
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from pytest_django.fixtures import Settings
 from pytest_django.plugin import DjangoDbBlocker
@@ -42,6 +43,7 @@ from core.vite import _read_manifest
 from documents.validation import JSON
 from oauth import auth
 from services import runtime_settings
+from tests.db_template import DbTemplate
 from tests.site_auth import KitSiteAuth, SiteAuth
 
 _CPU_SPENT = pytest.StashKey[float]()
@@ -50,6 +52,67 @@ _DEADLINE = float(os.environ.get("PORTFOLIO_TEST_DEADLINE") or 0)
 FIXTURES = Path(__file__).parent / "fixtures"
 # Fixtures shared with the frontend renderer tests live at the repo root.
 SHARED_FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
+
+
+@pytest.fixture(scope="session")
+def django_db_setup(
+    request: pytest.FixtureRequest,
+    django_test_environment: None,
+    django_db_blocker: DjangoDbBlocker,
+    django_db_modify_db_settings: None,
+) -> Iterator[None]:
+    """pytest-django's database setup plus the migrated-schema template (A3, tests/db_template.py).
+
+    With a cached dump the test database is restored from it, so Django's migrate only confirms
+    nothing is left to apply; without one migrate runs and the result is dumped for next time.
+    No template variables (local runs) means plain pytest-django behaviour.
+    """
+    from django.test.utils import setup_databases, teardown_databases
+
+    template = DbTemplate.from_env()
+    restored = False
+    started = time.monotonic()
+    with django_db_blocker.unblock():
+        name = "test_" + str(connection.settings_dict["NAME"])
+        if template is not None and template.exists():
+            template.restore(name)
+            restored = True
+        db_cfg = setup_databases(
+            verbosity=request.config.option.verbose,
+            interactive=False,
+            serialized_aliases=set(),
+            keepdb=restored,
+        )
+        if template is not None and not restored:
+            template.save(name)
+    if template is not None:
+        reporter = request.config.pluginmanager.get_plugin("terminalreporter")
+        if reporter is not None:
+            state = "맞음(덤프 복원)" if restored else "안 맞음(migrate 뒤 덤프 저장)"
+            reporter.write_line(f"시험 DB 템플릿 {state}: {time.monotonic() - started:.1f}초")
+    yield
+    with django_db_blocker.unblock():
+        teardown_databases(db_cfg, verbosity=request.config.option.verbose)
+
+
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "testserver", "db"}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_outside_dns() -> Iterator[None]:
+    """A12: the tests resolve no outside name. A call that slips past a fake fails here instead of
+    reaching the network (the MySQL driver uses the C library, so the database is not affected)."""
+    real = socket.getaddrinfo
+
+    def guarded(host: str | bytes | None, *args: object, **kwargs: object) -> object:
+        name = host.decode() if isinstance(host, bytes) else host
+        if name is not None and name not in _LOCAL_HOSTS and not name.replace(".", "").isdigit():
+            raise OSError(f"시험은 바깥 주소를 해석하지 않는다: {name}")
+        return real(host, *args, **kwargs)  # type: ignore[arg-type]
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(socket, "getaddrinfo", guarded)
+        yield
 
 
 @pytest.fixture
@@ -298,11 +361,31 @@ def pytest_runtest_makereport(
     return report
 
 
-@pytest.fixture
-def services(db: None) -> None:
-    """The service rows the data migration put in (content 0025, 0029). A transactional
-    test elsewhere flushes the tables, so this puts them back the migration's own way."""
+def _seed_services() -> None:
     from django.apps import apps
 
     for name in ("0025_service", "0029_service_ai_work_automation"):
         importlib.import_module(f"content.migrations.{name}").seed(apps, None)
+
+
+@pytest.fixture
+def services(db: None) -> None:
+    """The service rows the data migration put in (content 0025, 0029); puts them back the
+    migration's own way for a test that wants them regardless of what ran before."""
+    _seed_services()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _reseed_after_flush() -> Iterator[None]:
+    """A transactional test (test_mysql.py) ends with Django flushing every table, which also
+    drops the rows the data migrations put in. Put them back right after the flush so the order
+    the tests run in (random-order, E2) never decides whether those rows exist."""
+    full = TransactionTestCase._fixture_teardown  # type: ignore[attr-defined]
+
+    def teardown(case: TransactionTestCase) -> None:
+        full(case)
+        _seed_services()
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(TransactionTestCase, "_fixture_teardown", teardown)
+        yield

@@ -13,7 +13,7 @@
 #
 # 이미지 이름·태그·라벨은 옛 Jenkins 빌드(jenkins-shared build-image.sh)와 같다 — oracle compose는 그대로:
 #   ghcr.io/sandcorporation/portfolio:<커밋 sha 40자>, provenance 없음, 라벨 source·revision.
-# 빌드 캐시는 같은 패키지의 :buildcache 태그(레지스트리 캐시, mode=max). GitHub 캐시(10GB 공유)는 쓰지 않는다.
+# 빌드 캐시는 같은 패키지의 :buildcache 태그(레지스트리 캐시, mode=max, zstd 압축 — B7). GitHub 캐시(10GB 공유)는 쓰지 않는다.
 name: image
 
 on:
@@ -69,4 +69,21 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           build-args: ${{ matrix.build_args }}
           cache-from: type=registry,ref=${{ env.IMAGE_REPO }}:buildcache
-          cache-to: type=registry,ref=${{ env.IMAGE_REPO }}:buildcache,mode=max
+          cache-to: type=registry,ref=${{ env.IMAGE_REPO }}:buildcache,mode=max,compression=zstd
+
+  # CI의 시험 DB 이미지를 ghcr 미러에 올려 둔다(B10, scripts/ci/mirror-images.sh — 이미 있으면 아무것도 안 한다).
+  # PR 검사(pr-check.yml)가 미러에서 digest로 받는다. 이 잡이 실패해도 배포를 막지 않는다(PR 검사는 Docker Hub로 되돌아간다).
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: bash scripts/ci/mirror-images.sh
