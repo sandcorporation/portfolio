@@ -300,7 +300,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # production이 이 sha의 조상인지 보려면 이력이 있어야 한다
+          persist-credentials: false # 토큰을 .git/config에 남기지 않는다(F15) — push 자격은 아래 단계의 환경변수로만 준다
       - name: production fast-forward
         env:
           SHA: ${{ github.sha }}
-        run: bash scripts/ci/promote.sh ff "$SHA"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # actions/checkout이 persist-credentials일 때 쓰는 것과 같은 머리말을 이 단계의 git 명령에만 건다(GIT_CONFIG_*).
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader "GIT_CONFIG_VALUE_0=AUTHORIZATION: basic $auth"
+          bash scripts/ci/promote.sh ff "$SHA"

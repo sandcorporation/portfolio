@@ -92,6 +92,26 @@ def check() -> list[str]:
     for m in SPLIT.finditer(pr):
         if not m.group(0).lstrip().startswith("#"):
             errors.append(f"pr-check.yml — 시험 쪼개기 금지: {m.group(0).strip()!r}")
+    # F15: 바깥 액션은 40자 sha로 고정(./로 시작하는 저장소 안 것은 제외), checkout은 persist-credentials: false, 워크플로 맨 위에 permissions.
+    for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        text = wf.read_text()
+        if not re.search(r"^permissions:", text, re.M):
+            errors.append(f"{wf.name} — 맨 위 permissions 없음(최소 권한)")
+        for n, line in enumerate(text.splitlines(), 1):
+            m = re.match(r"^\s*-?\s*uses:\s*(\S+)", line)
+            if m and not m.group(1).startswith("./") and not re.search(r"@[0-9a-f]{40}$", m.group(1)):
+                errors.append(f"{wf.name}:{n} — 액션 {m.group(1)} 이 sha로 고정돼 있지 않다")
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if re.match(r"^\s*-\s*uses:\s*actions/checkout@", line):
+                indent = len(line) - len(line.lstrip())
+                body = []
+                for nxt in lines[i + 1 :]:
+                    if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
+                        break  # 다음 단계
+                    body.append(nxt)
+                if not any(re.match(r"^\s*persist-credentials:\s*false\b", b) for b in body):
+                    errors.append(f"{wf.name}:{i + 1} — actions/checkout 에 persist-credentials: false 가 없다")
     # #119: 캐시 키는 .github/actions/cache-keys 한 곳 — 워크플로에 키 문자열을 직접 쓰면 PR 복원과 release 저장이 어긋난다.
     for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
         for n, line in enumerate(wf.read_text().splitlines(), 1):
