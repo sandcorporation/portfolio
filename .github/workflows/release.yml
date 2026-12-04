@@ -5,6 +5,7 @@
 #   check   pr-check.yml(workflow_call) — PR과 같은 gen-check·lint·typecheck·시험·운영 프론트 빌드. 깨지면 승격이 없다.
 #   image   check와 나란히(서로 기다리지 않음, 산출물을 주고받지 않는다). image.yml(workflow_call) — 이미지마다 matrix 잡 하나, ghcr <이미지>:<sha>.
 #           check가 깨져도 그 sha 이미지는 ghcr에 오를 수 있다 — 운영에 가는 길은 승격(둘 다 초록)뿐이고, ROLLBACK_SHA로 고르는 건 사람의 선택이다.
+#   cache-warm check를 건너뛴 실행에서 main 캐시를 저장한다(#119). 승격을 기다리지 않고 막지도 않는다.
 #   plan    이 sha가 PR 검사를 이미 통과했으면 check를 건너뛴다(#112).
 #   promote needs check·image(check는 plan이 건너뛰게 한 경우만 건너뜀 허용). production을 이 sha로 fast-forward만(scripts/ci/promote.sh ff).
 #           production이 이미 더 새 판이면(옛 실행이 늦게 끝남) 실패가 아니라 건너뜀.
@@ -70,6 +71,182 @@ jobs:
     permissions:
       contents: read
       packages: read
+
+  # 캐시 데우기(#119): PR 검사의 캐시 저장 단계는 check 잡 안에 있는데, plan이 check를 건너뛰면 main에서 저장이 한 번도 안 돈다
+  # (PR은 main 캐시를 복원만 한다 — pr-check.yml). 그래서 check를 건너뛴 main 실행에서 이 잡이 같은 키(.github/actions/cache-keys)로
+  # uv·pnpm·corepack·시험 DB 템플릿·mypy 캐시를 만들어 저장한다. 시험은 돌리지 않는다(템플릿은 마이그레이션만 하는 시험 파일 하나로).
+  # check가 도는 실행은 check가 저장한다. 이미 있는 키는 lookup-only로 확인만 하고 일찍 끝난다.
+  # promote가 기다리지 않고(needs에 없음) 실패해도 배포를 막지 않는다(continue-on-error). 본보기 laurio release-cache.yml(정본 B1).
+  cache-warm:
+    needs: [plan]
+    if: needs.plan.outputs.skip_check == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    continue-on-error: true
+    permissions:
+      contents: read
+      packages: read
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      PORTFOLIO_TEST_CPU_LIMIT: "1.0"
+      UV_PYTHON_DOWNLOADS: never
+      PYTHONDONTWRITEBYTECODE: "1"
+      UV_CACHE_DIR: /home/runner/.cache/uv
+      UV_NO_SYNC: "1"
+      PNPM_STORE: /home/runner/.cache/pnpm-store
+      PORTFOLIO_DB_TEMPLATE: /home/runner/.cache/portfolio-db-template/tpl.sql
+      PORTFOLIO_DB_CLI: docker exec -i ci-db
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 캐시 키
+        id: keys
+        uses: ./.github/actions/cache-keys
+
+      - name: 있나 보기 — corepack
+        id: corepack
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/node/corepack
+          key: ${{ steps.keys.outputs.corepack }}
+          lookup-only: true
+
+      - name: 있나 보기 — uv
+        id: uv
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: ${{ steps.keys.outputs.uv }}
+          lookup-only: true
+
+      - name: 있나 보기 — pnpm
+        id: pnpm
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: ${{ steps.keys.outputs.pnpm }}
+          lookup-only: true
+
+      - name: 있나 보기 — 시험 DB 템플릿
+        id: tpl
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.cache/portfolio-db-template
+          key: ${{ steps.keys.outputs.db_template }}
+          lookup-only: true
+
+      - name: 만들 것 정하기
+        id: todo
+        env:
+          COREPACK_HIT: ${{ steps.corepack.outputs.cache-hit }}
+          UV_HIT: ${{ steps.uv.outputs.cache-hit }}
+          PNPM_HIT: ${{ steps.pnpm.outputs.cache-hit }}
+          TPL_HIT: ${{ steps.tpl.outputs.cache-hit }}
+        run: |
+          work=false
+          for v in "$COREPACK_HIT" "$UV_HIT" "$PNPM_HIT" "$TPL_HIT"; do [ "$v" = true ] || work=true; done
+          echo "work=$work" >> "$GITHUB_OUTPUT"
+          [ "$work" = true ] || echo "::notice title=cache-warm::캐시가 다 있어 할 일 없음"
+
+      - name: 시험 DB 띄우기 (백그라운드, 템플릿이 없을 때만)
+        if: steps.todo.outputs.work == 'true' && steps.tpl.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
+        run: bash scripts/ci/db.sh start
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.todo.outputs.work == 'true'
+        with:
+          python-version-file: backend/.python-version
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.todo.outputs.work == 'true'
+        with:
+          node-version: "24"
+
+      - name: 도구 (uv · pnpm)
+        if: steps.todo.outputs.work == 'true'
+        run: |
+          python -m pip install --disable-pip-version-check uv==0.12.9
+          corepack enable
+          corepack install -g pnpm@11.25.0
+          git config --global url."https://github.com/".insteadOf "ssh://git@github.com/"
+
+      - name: 의존성 (pnpm · uv)
+        if: steps.todo.outputs.work == 'true'
+        run: |
+          (cd frontend && pnpm install --frozen-lockfile --store-dir "$PNPM_STORE")
+          cd backend
+          if ! uv sync --frozen; then
+            sudo apt-get update -q
+            sudo apt-get install -yq --no-install-recommends build-essential pkg-config default-libmysqlclient-dev
+            uv sync --frozen
+          fi
+
+      # 템플릿: 마이그레이션만 하는 시험 파일 하나가 conftest의 django_db_setup으로 migrate 뒤 덤프를 저장한다(A3, tests/db_template.py).
+      - name: 시험 DB 템플릿 만들기 (migrate → 덤프)
+        if: steps.todo.outputs.work == 'true' && steps.tpl.outputs.cache-hit != 'true'
+        run: |
+          bash scripts/ci/db.sh wait
+          cd backend && uv run pytest -q --assert=plain tests/test_error_pages.py
+          test -s "$PORTFOLIO_DB_TEMPLATE"
+
+      - name: uv 캐시 줄이기
+        if: steps.todo.outputs.work == 'true' && steps.uv.outputs.cache-hit != 'true'
+        run: uv cache prune --ci
+
+      - name: 캐시 저장 — corepack
+        if: steps.todo.outputs.work == 'true' && steps.corepack.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/node/corepack
+          key: ${{ steps.keys.outputs.corepack }}
+
+      - name: 캐시 저장 — uv
+        if: steps.todo.outputs.work == 'true' && steps.uv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.UV_CACHE_DIR }}
+          key: ${{ steps.keys.outputs.uv }}
+
+      - name: 캐시 저장 — pnpm
+        if: steps.todo.outputs.work == 'true' && steps.pnpm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: ${{ steps.keys.outputs.pnpm }}
+
+      - name: 캐시 저장 — 시험 DB 템플릿
+        if: steps.todo.outputs.work == 'true' && steps.tpl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.cache/portfolio-db-template
+          key: ${{ steps.keys.outputs.db_template }}
+
+      # mypy는 마지막(오래 걸릴 수 있다 — 잡 한도에 걸려도 위 캐시는 이미 저장됐다). 타입 오류는 여기서 무시한다(캐시만 만든다).
+      - name: 캐시 복원 — mypy
+        if: steps.todo.outputs.work == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: backend/.mypy_cache
+          key: ${{ steps.keys.outputs.mypy_prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.keys.outputs.mypy_prefix }}
+
+      - name: mypy 캐시 만들기
+        if: steps.todo.outputs.work == 'true'
+        continue-on-error: true
+        run: cd backend && uv run mypy .
+
+      - name: 캐시 저장 — mypy
+        if: steps.todo.outputs.work == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: backend/.mypy_cache
+          key: ${{ steps.keys.outputs.mypy_prefix }}${{ github.sha }}
 
   # 병렬 잡 하나가 실패하면 나머지를 바로 취소한다(#112, laurio #1139 방식 — 실행 취소). actions: write는 이 두 잡에만.
   # check는 재사용 워크플로라 안에 단계를 못 넣어 needs로 지켜본다. 실패한 잡은 그대로 실패로 남고 승격은 건너뛴다.
