@@ -29,8 +29,8 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    # 한도 5분(#112): 최근 초록 3번의 check 잡 소요 2분 15~20초(전체)에 캐시 미스·mysqlclient 빌드 여유를 둔 값.
-    timeout-minutes: 5
+    # 한도 3분(#112): 전체 check 잡 실측 — tmpfs 전 2분 15~20초(run 47168417360·46908736966·46909447028), 후 1분 53초(run 47252197347).
+    timeout-minutes: 3
     env:
       DB_HOST: 127.0.0.1
       DB_PORT: "3306"
