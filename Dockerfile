@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # One image: the Vite build is baked in and collected into Django's static files (served by whitenoise).
 # Built as linux/arm64 by GitHub Actions (image.yml, ubuntu-24.04-arm); Jenkins deployment only pulls published images. Also builds on x86 for local checks.
 
@@ -40,12 +39,15 @@ RUN --mount=type=ssh if [ -n "$AUTHKIT_VIA_HTTPS" ]; then \
 
 FROM python:3.14-slim AS runtime
 # libmariadb3: the client library mysqlclient links to.
+# GUNICORN_CMD_ARGS: gunicorn >= 26.2 opens a control socket under $HOME by default; `app` has no
+# home directory (--no-create-home), so every start logged `Control server error: [Errno 13]`.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libmariadb3 \
  && rm -rf /var/lib/apt/lists/*
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    GUNICORN_CMD_ARGS="--no-control-socket"
 WORKDIR /app/backend
 COPY --from=pydeps /opt/venv /opt/venv
 COPY backend/ ./

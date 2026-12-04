@@ -30,7 +30,17 @@ export async function startErrorReporting(
 ): Promise<boolean> {
   const dsn = config?.sentryDsn?.trim();
   if (!dsn) return false;
-  const reporter = await load();
+  // The chunk is tried twice (a stale tab after a deploy or a flaky network rejects the import);
+  // error reporting is optional, so after the retry the page goes on without it.
+  let reporter: Awaited<ReturnType<Loader>> | undefined;
+  for (let attempt = 0; attempt < 2 && !reporter; attempt++) {
+    try {
+      reporter = await load();
+    } catch {
+      // try once more, then give up quietly
+    }
+  }
+  if (!reporter) return false;
   reporter.start({
     dsn,
     release: config?.sentryRelease || undefined,
