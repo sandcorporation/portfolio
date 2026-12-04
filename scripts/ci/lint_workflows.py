@@ -92,6 +92,11 @@ def check() -> list[str]:
     for m in SPLIT.finditer(pr):
         if not m.group(0).lstrip().startswith("#"):
             errors.append(f"pr-check.yml — 시험 쪼개기 금지: {m.group(0).strip()!r}")
+    # #119: 캐시 키는 .github/actions/cache-keys 한 곳 — 워크플로에 키 문자열을 직접 쓰면 PR 복원과 release 저장이 어긋난다.
+    for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for n, line in enumerate(wf.read_text().splitlines(), 1):
+            if re.match(r"^\s*key:\s*(corepack|uv|pnpm|mypy|db-template)-", line):
+                errors.append(f"{wf.name}:{n} — 캐시 키를 직접 썼다(.github/actions/cache-keys 의 출력을 쓴다)")
     for t in sorted((ROOT / "backend/tests").glob("*.py")):
         if t.name not in SLEEP_ALLOWED and re.search(r"\btime\.sleep\(|\bsleep\(", t.read_text()):
             errors.append(f"backend/tests/{t.name} — sleep 사용(사건을 기다린다: 폴링·가짜 시계로)")

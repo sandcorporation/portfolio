@@ -67,6 +67,11 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
+      # 캐시 키는 한 곳(.github/actions/cache-keys) — release의 cache-warm이 같은 키로 저장한다(#119).
+      - name: 캐시 키
+        id: keys
+        uses: ./.github/actions/cache-keys
+
       - name: 파괴적 migrate 검사 (PR이 새로 더한 migration만)
         if: github.event_name == 'pull_request'
         env:
@@ -128,7 +133,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/node/corepack
-          key: corepack-${{ runner.os }}-pnpm-11.25.0
+          key: ${{ steps.keys.outputs.corepack }}
 
       - name: 도구 (uv · pnpm)
         if: steps.plan.outputs.heavy == 'true'
@@ -149,7 +154,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.UV_CACHE_DIR }}
-          key: uv-${{ runner.os }}-${{ hashFiles('backend/.python-version', 'backend/uv.lock') }}
+          key: ${{ steps.keys.outputs.uv }}
           restore-keys: uv-${{ runner.os }}-
 
       - name: 캐시 복원 — pnpm
@@ -157,7 +162,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.PNPM_STORE }}
-          key: pnpm-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+          key: ${{ steps.keys.outputs.pnpm }}
           restore-keys: pnpm-${{ runner.os }}-
 
       - name: 캐시 복원 — mypy
@@ -165,8 +170,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: backend/.mypy_cache
-          key: mypy-${{ runner.os }}-${{ hashFiles('backend/uv.lock') }}-${{ github.sha }}
-          restore-keys: mypy-${{ runner.os }}-${{ hashFiles('backend/uv.lock') }}-
+          key: ${{ steps.keys.outputs.mypy_prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.keys.outputs.mypy_prefix }}
 
       # uv 캐시가 정확히 맞지 않으면(mysqlclient 휠이 없다) 빌드 의존성 apt를 배경으로 받아 pnpm 설치·DB 기동과 겹친다(B9).
       - name: 빌드 의존성 apt (백그라운드, uv 캐시 미스일 때만)
@@ -211,7 +216,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.cache/portfolio-db-template
-          key: db-template-${{ runner.os }}-${{ hashFiles('backend/**/migrations/*.py', 'backend/uv.lock', 'scripts/ci/pinned-images.env') }}
+          key: ${{ steps.keys.outputs.db_template }}
 
       # gen-check·lint·typecheck는 시험과 겹쳐 돈다(C3, scripts/ci/static.sh) — 결과는 시험 뒤 「정적 검사 결과」에서 확인.
       - name: 정적 검사 시작 (백그라운드)
@@ -288,25 +293,25 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.UV_CACHE_DIR }}
-          key: uv-${{ runner.os }}-${{ hashFiles('backend/.python-version', 'backend/uv.lock') }}
+          key: ${{ steps.keys.outputs.uv }}
 
       - name: 캐시 저장 — pnpm
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.PNPM_STORE }}
-          key: pnpm-${{ runner.os }}-${{ hashFiles('frontend/pnpm-lock.yaml') }}
+          key: ${{ steps.keys.outputs.pnpm }}
 
       - name: 캐시 저장 — 시험 DB 템플릿
         if: github.event_name == 'push' && steps.plan.outputs.heavy == 'true' && steps.tplcache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.cache/portfolio-db-template
-          key: db-template-${{ runner.os }}-${{ hashFiles('backend/**/migrations/*.py', 'backend/uv.lock', 'scripts/ci/pinned-images.env') }}
+          key: ${{ steps.keys.outputs.db_template }}
 
       - name: 캐시 저장 — mypy
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: backend/.mypy_cache
-          key: mypy-${{ runner.os }}-${{ hashFiles('backend/uv.lock') }}-${{ github.sha }}
+          key: ${{ steps.keys.outputs.mypy_prefix }}${{ github.sha }}
