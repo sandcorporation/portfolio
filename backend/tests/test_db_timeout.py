@@ -180,3 +180,24 @@ def test_only_the_gunicorn_cmd_sets_the_read_timeout() -> None:
         assert "DB_READ_TIMEOUT:" not in text and "DB_READ_TIMEOUT=" not in text.replace(
             "WEB_DB_READ_TIMEOUT", ""
         )
+
+
+def test_the_worker_loop_bounds_its_db_waits_unless_the_env_says_otherwise() -> None:
+    from django.db import connection
+
+    from core.management.commands import pdf_worker
+
+    options = connection.settings_dict["OPTIONS"]
+    saved = dict(options)
+    try:
+        for key in ("read_timeout", "write_timeout"):
+            options.pop(key, None)
+        pdf_worker.bound_db_waits()
+        assert options["read_timeout"] == options["write_timeout"] == 300
+        options["read_timeout"] = options["write_timeout"] = 7
+        pdf_worker.bound_db_waits()
+        assert options["read_timeout"] == 7
+        assert 150 < pdf_worker.WORKER_DB_READ_TIMEOUT < pdf_worker.STUCK_AFTER_SECONDS
+    finally:
+        options.clear()
+        options.update(saved)

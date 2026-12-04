@@ -22,6 +22,17 @@ test("with a DSN it loads the reporter and starts it with the release", async ()
   });
 });
 
+test("a chunk that fails to load is tried once more, then the page goes on without it", async () => {
+  const config = { sentryDsn: "https://public@example.invalid/1" };
+  const start = vi.fn();
+  const flaky = vi.fn().mockRejectedValueOnce(new Error("chunk")).mockResolvedValue({ start });
+  expect(await startErrorReporting(config, flaky)).toBe(true);
+  expect(flaky).toHaveBeenCalledTimes(2);
+  const broken = vi.fn().mockRejectedValue(new Error("chunk"));
+  expect(await startErrorReporting(config, broken)).toBe(false);
+  expect(broken).toHaveBeenCalledTimes(2);
+});
+
 test("beforeSend drops cookies, credential headers and token-shaped strings", () => {
   const event = {
     type: undefined,

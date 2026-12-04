@@ -36,6 +36,18 @@ RETENTION_CHECK_SECONDS = 600.0
 SHORTS_CHECK_SECONDS = 60.0
 # The heartbeat stops when the loop has not turned for this long (longer than one PDF may take).
 STUCK_AFTER_SECONDS = 600.0
+# A reused DB connection that stops answering fails after this long instead of hanging the loop
+# (the web process has DB_READ_TIMEOUT=5; here retention deletes and a PDF's row locks need more
+# room, and it stays above the renderer's 150 s and below STUCK_AFTER_SECONDS). The error ends the
+# process and compose restarts it. An explicit DB_READ_TIMEOUT in .env wins.
+WORKER_DB_READ_TIMEOUT = 300
+
+
+def bound_db_waits(seconds: int = WORKER_DB_READ_TIMEOUT) -> None:
+    connection.close()
+    options = connection.settings_dict.setdefault("OPTIONS", {})
+    options.setdefault("read_timeout", seconds)
+    options.setdefault("write_timeout", seconds)
 
 
 class Every:
@@ -139,6 +151,7 @@ class Command(BaseCommand):
 
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
+        bound_db_waits()
         self.stdout.write("PDF worker started")
         heartbeat = Heartbeat()
         heartbeat.start()
