@@ -45,6 +45,8 @@ from services import runtime_settings
 from tests.site_auth import KitSiteAuth, SiteAuth
 
 _CPU_SPENT = pytest.StashKey[float]()
+# CI가 잡 시작 때 정하는 시험 마감(epoch 초). 넘으면 잘리기 전에 멈춰 junit 요약을 남긴다.
+_DEADLINE = float(os.environ.get("PORTFOLIO_TEST_DEADLINE") or 0)
 FIXTURES = Path(__file__).parent / "fixtures"
 # Fixtures shared with the frontend renderer tests live at the repo root.
 SHARED_FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
@@ -232,6 +234,26 @@ def metrics() -> Iterator[FakeMetrics]:
     metrics_adapter.set_gateway(fake)
     yield fake
     metrics_adapter.set_gateway(None)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _preload_urlconf_and_heavy_modules() -> None:
+    """첫 요청의 URLconf 적재와 Pillow·og 카드 import를 시험 본문이 아니라 준비 단계에서 치른다.
+    CPU 한도(아래)가 첫 시험 하나에 몰리지 않게 한다."""
+    from django.urls import get_resolver
+
+    import services.og_card  # noqa: F401
+
+    assert get_resolver().url_patterns
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    if _DEADLINE and time.time() > _DEADLINE:
+        pytest.exit(
+            f"시험 마감(PORTFOLIO_TEST_DEADLINE)을 넘어 {item.nodeid} 앞에서 멈췄다 — "
+            "작업 한도 전에 끝내 junit 요약을 남긴다. 느린 시험을 줄인다; 마감을 늘리지 않는다.",
+            returncode=1,
+        )
 
 
 # --- 시험 하나의 CPU 한도 (#137) -----------------------------------------------------------
