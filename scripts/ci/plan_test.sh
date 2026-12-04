@@ -6,7 +6,7 @@ fail=0
 expect() { # 기대값, 파일들…
   local want="$1"; shift
   local got
-  got="$(printf '%s\n' "$@" | bash "$here/plan.sh" | head -1)"
+  got="$(printf '%s\n' "$@" | bash "$here/plan.sh" | sed -n 1p)"
   if [ "$got" != "heavy=$want" ]; then
     echo "실패: $* → $got (기대 heavy=$want)"; fail=1
   fi
@@ -27,10 +27,10 @@ expect true  frontend/src/blocks/Embed.tsx
 # light_select.sh (저장소 루트 기준)
 root="$(cd "$here/../.." && pwd)"
 sel() { (cd "$root" && printf '%s\n' "$@" | bash scripts/ci/light_select.sh); }
-case "$(sel backend/tests/test_blog.py | head -1)" in "tests=tests/test_blog.py") ;; *) echo "실패: 시험 파일 직접"; fail=1 ;; esac
-case "$(sel backend/tests/conftest.py | head -1)" in "tests=ALL") ;; *) echo "실패: conftest는 ALL"; fail=1 ;; esac
-case "$(sel backend/services/blog.py | head -1)" in "tests=tests/"*test_blog*) ;; *) echo "실패: 앱 import 시험 고르기"; fail=1 ;; esac
+case "$(sel backend/tests/test_blog.py | sed -n 1p)" in "tests=tests/test_blog.py") ;; *) echo "실패: 시험 파일 직접"; fail=1 ;; esac
+case "$(sel backend/tests/conftest.py | sed -n 1p)" in "tests=ALL") ;; *) echo "실패: conftest는 ALL"; fail=1 ;; esac
+case "$(sel backend/services/blog.py | sed -n 1p)" in "tests=tests/"*test_blog*) ;; *) echo "실패: 앱 import 시험 고르기"; fail=1 ;; esac
 case "$(sel docs/a.md | tr '\n' ' ')" in "tests= front= ") ;; *) echo "실패: 고를 것 없음"; fail=1 ;; esac
-[ "$(printf '' | bash "$here/plan.sh" | head -1)" = "heavy=true" ] || { echo "실패: 빈 목록은 전체"; fail=1; }
+[ "$(printf '' | bash "$here/plan.sh" | sed -n 1p)" = "heavy=true" ] || { echo "실패: 빈 목록은 전체"; fail=1; }
 [ "$fail" -eq 0 ] && echo "plan_test 통과"
 exit "$fail"
