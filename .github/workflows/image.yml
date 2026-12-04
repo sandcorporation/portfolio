@@ -12,7 +12,7 @@
 # 이미지를 더하면 include에 한 줄(name·dockerfile·context·build_args)과 Jenkinsfile의 images를 같이 고친다.
 #
 # 이미지 이름·태그·라벨은 옛 Jenkins 빌드(jenkins-shared build-image.sh)와 같다 — oracle compose는 그대로:
-#   ghcr.io/sandcorporation/portfolio:<커밋 sha 40자>, provenance 없음, 라벨 source·revision.
+#   ghcr.io/sandcorporation/portfolio:<커밋 sha 40자>, provenance 없음, 라벨 source·revision. 입력 해시 태그 in-<해시>를 함께 단다(B8).
 # 빌드 캐시는 같은 패키지의 :buildcache 태그(레지스트리 캐시, mode=max, zstd 압축 — B7). GitHub 캐시(10GB 공유)는 쓰지 않는다.
 name: image
 
@@ -54,7 +54,23 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # 같은 입력이면 굽지 않는다(B8, scripts/ci/image_inputs.sh): 입력 해시 태그(in-<해시>)가 이미 있으면 그 이미지에 <sha> 태그만 더 붙인다.
+      # 문서·CI 설정만 바뀐 병합이 이미지를 다시 굽지 않는다. 재태그한 이미지의 revision 라벨은 처음 구운 커밋이다.
+      - name: 같은 입력 이미지 찾기
+        id: reuse
+        env:
+          BUILD_ARGS: ${{ matrix.build_args }}
+        run: |
+          # shellcheck disable=SC2086 # 빌드 인자는 줄마다 하나(공백 없음)
+          inputs=$(bash scripts/ci/image_inputs.sh $BUILD_ARGS)
+          echo "inputs=$inputs" >> "$GITHUB_OUTPUT"
+          if docker buildx imagetools inspect "$IMAGE_REPO:in-$inputs" >/dev/null 2>&1; then
+            docker buildx imagetools create -t "$IMAGE_REPO:${{ github.sha }}" "$IMAGE_REPO:in-$inputs"
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=이미지::입력이 같은 in-$inputs 에 ${{ github.sha }} 태그만 더했다(굽지 않음)"
+          fi
       - name: 빌드·push
+        if: steps.reuse.outputs.hit != 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
@@ -63,7 +79,9 @@ jobs:
           push: true
           provenance: false
           sbom: false
-          tags: ${{ env.IMAGE_REPO }}:${{ github.sha }}
+          tags: |
+            ${{ env.IMAGE_REPO }}:${{ github.sha }}
+            ${{ env.IMAGE_REPO }}:in-${{ steps.reuse.outputs.inputs }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
