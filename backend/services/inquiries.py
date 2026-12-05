@@ -21,6 +21,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from sandcorp_kit.core import errors as kit_errors
+from sandcorp_kit.core.encfields import Unreadable
+from sandcorp_kit.core.fields import pii_policy
 from sandcorp_kit.core.phone import InvalidPhone
 from sandcorp_kit.core.phone import parse as parse_phone
 from sandcorp_kit.core.principal import Principal
@@ -52,6 +54,7 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True)]
 
 REVEAL_REASON = "MCP list_inquiries"
 UNREADABLE = "[읽을 수 없음]"
+MASKED = "***"
 _EMAIL = re.compile(r"[^@\s,;/|]+@[^@\s,;/|.]+(?:\.[^@\s,;/|.]+)+")
 _DIGITS = re.compile(r"\+?\d[\d\s().-]{5,}\d")
 _TRAILER = "\n\n---\n"
@@ -248,6 +251,32 @@ def _out(principal: Principal, row: Inquiry) -> InquiryOut:
     )
 
 
+def _hidden(kind: str, value: object) -> str:
+    """The kit's masking of one sealed value; a value that cannot be opened shows the marker."""
+    policy = pii_policy()
+    if isinstance(value, Unreadable) or policy is None:
+        return MASKED
+    return str(policy.mask(kind, value) or "")
+
+
+def _out_masked(row: Inquiry) -> InquiryOut:
+    """An inquiry as the handling result shows it: masked values, no `reveal` (so no access-log
+    row and no reveal scope). Only the site, which is not personal data, is read out of the body."""
+    body = row.body
+    site = DEFAULT_SITE if isinstance(body, Unreadable) else split_body(str(body))[2]
+    return InquiryOut(
+        id=row.pk,
+        site=site,
+        kind=row.kind,
+        name=_hidden("name", row.name),
+        company="",
+        contact=_hidden("text", row.contact),
+        message=_hidden("text", body),
+        created_at=row.received_at,
+        handled_at=row.answered_at or row.closed_at,
+    )
+
+
 def _read_back(shown: Mapping[str, object]) -> str:
     """An inquiry with no raw contact (made outside the form) shows its email and phone."""
     return " · ".join(v for v in (str(shown["email"]), str(shown["phone"])) if v)
@@ -263,11 +292,12 @@ def list_inquiries(
 
 
 def mark_handled(principal: Principal, inquiry_id: str) -> InquiryOut:
-    """Idempotent: handling an already handled (or closed) inquiry keeps its first handled time."""
+    """Idempotent: handling an already handled (or closed) inquiry keeps its first handled time.
+    The result carries masked values only; the text itself is opened by `list_inquiries`."""
     try:
         row = kit.answer(principal, inquiry_id)
     except kit_errors.NotFound:
         raise NotFound(f"문의 {inquiry_id}번이 없습니다") from None
     except kit_errors.Conflict:  # answered or closed already
         row = Inquiry.objects.get(pk=inquiry_id)
-    return _out(principal, row)
+    return _out_masked(row)
