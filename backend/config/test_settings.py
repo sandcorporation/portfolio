@@ -19,6 +19,11 @@ PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 SANDCORP_KIT = {
     **SANDCORP_KIT,  # noqa: F405
     "TESTING": True,  # type: ignore[dict-item]
+    # Tests run inside the test case's transaction, which the inquiry IP limit refuses otherwise.
+    "INQUIRY": {
+        **SANDCORP_KIT["INQUIRY"],  # type: ignore[dict-item]  # noqa: F405
+        "LIMIT": {**SANDCORP_KIT["INQUIRY"]["LIMIT"], "ALLOW_ATOMIC": True},  # type: ignore[index]  # noqa: F405
+    },
     "CRYPTO": {
         "KEYS": "test:AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
         "INDEX_KEY": "test:ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",

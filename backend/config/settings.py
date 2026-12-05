@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     "sandcorp_kit.jobs",
     "sandcorp_kit.storage",  # the purge imports its slot even with no file to drop (kit 0.4.0)
     "sandcorp_kit.privacy",
+    "sandcorp_kit.inquiry",  # the inquiry inbox (issue 123)
 ]
 
 # Order as sandcorp-kit asks (its checks warn otherwise): the credential boundary before session
@@ -222,6 +223,7 @@ _AUTHORIZATION_SERVER = "https://auth.sandcorp.co.kr"
 PURGE_LEDGER_ROOT = "/var/lib/portfolio/purge"
 PURGE_LEDGER_REQUIRE_MOUNT = env("PURGE_LEDGER_REQUIRE_MOUNT", "1") != "0"
 _MCP_RESOURCE = "https://sandcorp.co.kr/mcp"
+INQUIRY_OWNER_SCOPES = ["inquiry.read", "inquiry.read_contact", "inquiry.handle", "privacy.reveal"]
 SANDCORP_KIT = {
     "TENANCY": "single",
     # The one slot the retention policies need: where the purge ledger is written. Bound here, not
@@ -252,6 +254,27 @@ SANDCORP_KIT = {
     # its guard, with the real backend named here.
     "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
     "AUDIT": {"HASH_CHAIN": True},
+    # Home form and server relays (services/inquiries.py). KINDS is `content.Inquiry.Kind` (a test
+    # keeps the two equal); the browser limit is the old one: INQUIRY_RATE_LIMIT per IP per
+    # INQUIRY_RATE_WINDOW_SECONDS. BODY_MAX leaves room for the company/site trailer after a
+    # 4000-character message. No NOTIFY/REPLY_TEMPLATE: alerts keep going to Discord and the site
+    # sends no mail (no `kit_notify`).
+    "INQUIRY": {
+        "KINDS": [
+            "문의",
+            "제안",
+            "신규 개발",
+            "유지보수",
+            "기타",
+            "MCP 연동",
+            "Claude Code 자동화",
+            "RAG 상담 챗봇",
+            "AI 업무 자동화",
+        ],
+        "BODY_MAX": 4400,
+        "HONEYPOT_FIELD": "website",
+        "LIMIT": {"WINDOW": INQUIRY_RATE_WINDOW_SECONDS, "MAX": INQUIRY_RATE_LIMIT},
+    },
     "AUTH": {
         "MODES": ["session", "resource_server"],
         # Only these paths read a bearer token; the public pages ignore an Authorization header
@@ -278,7 +301,9 @@ SANDCORP_KIT = {
                 # the kit's default also takes RS256.
                 "algorithms": ["EdDSA"],
                 # The token scope is `admin` alone; the kit's tool scopes are `<resource>.<verb>`.
-                "scope_map": {"admin": ["portfolio.*"]},
+                # The inbox's own scopes ride along (issue 123): the owner reads the contact
+                # details (a logged reveal) and marks an inquiry answered.
+                "scope_map": {"admin": ["portfolio.*", *INQUIRY_OWNER_SCOPES]},
             }
         ],
     },

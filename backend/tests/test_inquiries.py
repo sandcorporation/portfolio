@@ -1,17 +1,31 @@
-"""Inquiries over HTTP: the browser form, the news site's server-to-server post, the admin."""
+"""Inquiries on the kit inbox (issue 123): the API contract and the two MCP tools.
+
+Only the connection is tested here. Sealing, the IP limit, the honeypot's silence and the
+open/answered/closed table are the kit's own tests (`sandcorp_kit.inquiry`); what is checked is
+that the home form and the server relay still get the same requests and answers through them.
+"""
 
 from collections.abc import Iterator, Mapping
+from datetime import timedelta
+from importlib import import_module
 
 import pytest
-from django.contrib.auth.models import User
+from django.apps import apps
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import Client
+from django.utils import timezone
 from pytest_django.fixtures import Settings
+from sandcorp_kit.inquiry.models import Inquiry as KitInquiry
+from sandcorp_kit.inquiry.service import Submission, submit
 
 from adapters.fake_notify import ExplodingNotifier, FakeNotifier
 from adapters.notify import Notification, discord_payload
-from content.models import Inquiry, Service
+from content.models import Inquiry
+from services import inquiries
+from tests.site_auth import SiteAuth
+from tests.test_mcp import McpClient
+from tests.test_mcp_proposals import ok, refused
 
 URL = "/api/inquiries"
 FORM = {
@@ -32,6 +46,11 @@ def cache_table(db: None) -> Iterator[None]:
 
 
 @pytest.fixture
+def mcp(client: Client, auth_server: SiteAuth) -> McpClient:
+    return McpClient(client, auth_server)
+
+
+@pytest.fixture
 def secret(settings: Settings) -> str:
     settings.INQUIRY_SHARED_SECRET = SECRET
     return SECRET
@@ -45,51 +64,81 @@ def post(
     ).status_code
 
 
-def test_a_browser_inquiry_is_saved_and_alerted_once(
+def test_a_browser_inquiry_is_stored_in_the_inbox_and_alerted_once(
     client: Client, notifier: FakeNotifier
 ) -> None:
     assert post(client, FORM) == 201
 
-    saved = Inquiry.objects.get()
-    assert (saved.name, saved.company, saved.site, saved.kind) == (
+    saved = KitInquiry.objects.get()
+    assert (saved.name, str(saved.phone), saved.email, saved.kind) == (
         "김대표",
-        "가나다상사",
-        "portfolio",
+        "+821012345678",
+        "",
         "문의",
     )
-    assert saved.handled_at is None
+    assert saved.status == "open"
+    assert saved.body == "견적 문의\n\n---\n회사: 가나다상사"  # the company rides after the text
     (alert,) = notifier.sent
     text = " ".join([alert.title, alert.text, *(f"{f.name} {f.value}" for f in alert.fields)])
     for expected in ("portfolio", "문의", "김대표", "가나다상사", "010-1234-5678", "견적 문의"):
         assert expected in text
+    assert saved.pk in alert.title and "김대표" not in alert.title
 
-
-def test_a_filled_honeypot_looks_successful_but_keeps_and_alerts_nothing(
-    client: Client, notifier: FakeNotifier
-) -> None:
+    # A bot's filled honeypot looks like success and keeps nothing; a page on another site and a
+    # plain <form> post are refused; a site name without the secret is not believed.
     assert post(client, {**FORM, "website": "http://spam.example"}) == 201
-
-    assert Inquiry.objects.count() == 0
-    assert notifier.sent == []
-
-
-def test_past_the_limit_an_ip_is_refused_and_others_are_not(
-    client: Client, notifier: FakeNotifier, settings: Settings
-) -> None:
-    settings.INQUIRY_RATE_LIMIT = 2
-    assert [post(client, FORM) for _ in range(3)] == [201, 201, 429]
-    assert Inquiry.objects.count() == 2
+    assert post(client, FORM, origin="https://evil.example") == 403
+    assert client.post(URL, FORM).status_code in (400, 403, 415, 422)
+    assert post(client, {**FORM, "site": "news"}, **{"x-inquiry-secret": "wrong"}) == 201
+    assert [row.body.count("사이트:") for row in KitInquiry.objects.all()] == [0, 0]
     assert len(notifier.sent) == 2
 
+
+def test_a_server_with_the_shared_secret_names_its_site_and_is_never_limited(
+    client: Client, notifier: FakeNotifier, secret: str
+) -> None:
+    body = {**FORM, "site": "news", "kind": "제안", "website": "filled-by-nobody-but-ignored"}
+    statuses = [post(client, body, **{"x-inquiry-secret": secret}) for _ in range(6)]
+
+    assert statuses == [201] * 6  # past the browser limit of 5, and the honeypot is ignored
+    assert {row.kind for row in KitInquiry.objects.all()} == {"제안"}
+    assert all(row.body.endswith("사이트: news") for row in KitInquiry.objects.all())
+    assert "news" in notifier.sent[0].title and "제안" in notifier.sent[0].title
+
+
+def test_a_browser_is_limited_per_ip_but_the_shared_secret_is_not(
+    client: Client, notifier: FakeNotifier
+) -> None:
+    assert [post(client, FORM) for _ in range(6)] == [201] * 5 + [429]
     assert post(client, FORM, ip="198.51.100.9") == 201
 
 
-def test_a_failing_discord_still_gives_a_success_receipt(
+@pytest.mark.parametrize(
+    ("contact", "email", "phone"),
+    [
+        ("Han@Example.com", "han@example.com", ""),
+        ("한얼 02-123-4567", "", "+8221234567"),
+        ("han@example.com / 010 1234 5678", "han@example.com", "+821012345678"),
+    ],
+)
+def test_the_contact_box_is_read_as_an_email_and_or_a_phone(
+    client: Client, notifier: FakeNotifier, contact: str, email: str, phone: str
+) -> None:
+    assert post(client, {**FORM, "contact": contact}) == 201
+    saved = KitInquiry.objects.get()
+    assert (saved.email, str(saved.phone)) == (email, phone)
+
+
+def test_a_contact_that_is_neither_is_refused_and_nothing_is_kept(
     client: Client, notifier: FakeNotifier
 ) -> None:
-    notifier.failing = True
-    assert post(client, FORM) == 201
-    assert Inquiry.objects.count() == 1
+    assert post(client, {**FORM, "contact": "카카오톡 hanul"}) == 422
+    assert KitInquiry.objects.count() == 0 and notifier.sent == []
+
+
+def test_the_kinds_the_form_accepts_are_the_kinds_the_inbox_takes(settings: Settings) -> None:
+    assert settings.SANDCORP_KIT["INQUIRY"]["KINDS"] == list(Inquiry.Kind.values)
+    assert set(inquiries.Kind.__args__) == set(Inquiry.Kind.values)  # type: ignore[attr-defined]
 
 
 def test_a_crashing_notifier_does_not_turn_into_a_server_error(
@@ -97,80 +146,7 @@ def test_a_crashing_notifier_does_not_turn_into_a_server_error(
 ) -> None:
     monkeypatch.setattr("services.inquiries.get_notifier", lambda: ExplodingNotifier())
     assert post(client, FORM) == 201
-    assert Inquiry.objects.count() == 1
-
-
-def test_the_news_site_with_the_secret_names_its_site_and_kind(
-    client: Client, notifier: FakeNotifier, secret: str, settings: Settings
-) -> None:
-    settings.INQUIRY_RATE_LIMIT = 1
-    body = {**FORM, "site": "news", "kind": "제안", "website": "filled-by-nobody-but-ignored"}
-    statuses = [post(client, body, **{"x-inquiry-secret": secret}) for _ in range(2)]
-
-    assert statuses == [201, 201]  # the limit and the honeypot do not apply to it
-    assert {(i.site, i.kind) for i in Inquiry.objects.all()} == {("news", "제안")}
-    assert "news" in notifier.sent[0].title and "제안" in notifier.sent[0].title
-
-
-def test_each_inquiry_alert_title_carries_its_number_not_the_sender(
-    client: Client, notifier: FakeNotifier
-) -> None:
-    assert post(client, FORM) == 201
-    inquiry = Inquiry.objects.get()
-    title = notifier.sent[0].title
-    assert f"#{inquiry.pk}" in title
-    assert inquiry.name not in title and inquiry.contact not in title
-
-
-@pytest.mark.parametrize("headers", [{}, {"x-inquiry-secret": "wrong"}])
-def test_without_a_valid_secret_the_site_is_ignored(
-    client: Client, notifier: FakeNotifier, secret: str, headers: dict[str, str]
-) -> None:
-    assert post(client, {**FORM, "site": "news"}, **headers) == 201
-    assert Inquiry.objects.get().site == "portfolio"
-
-
-def test_an_unset_secret_setting_never_matches(
-    client: Client, notifier: FakeNotifier, settings: Settings
-) -> None:
-    settings.INQUIRY_SHARED_SECRET = ""
-    for header in ("", "anything"):
-        assert (
-            post(client, {**FORM, "site": "news", "website": "bot"}, **{"x-inquiry-secret": header})
-            == 201
-        )
-    assert Inquiry.objects.count() == 0  # honeypot still applied: nobody was trusted
-
-
-@pytest.mark.parametrize(
-    "bad",
-    [{"name": ""}, {"contact": " "}, {"message": ""}, {"kind": "광고"}, {"message": "x" * 4001}],
-)
-def test_invalid_input_is_a_client_error_and_not_saved(
-    client: Client, notifier: FakeNotifier, secret: str, bad: dict[str, str]
-) -> None:
-    status = post(client, {**FORM, **bad}, **{"x-inquiry-secret": secret})
-    assert 400 <= status < 500
-    assert post(client, {**FORM, **bad}) in (400, 422)
-    assert Inquiry.objects.count() == 0
-    assert notifier.sent == []
-
-
-def test_a_bad_site_name_from_the_news_server_is_refused(client: Client, secret: str) -> None:
-    status = post(client, {**FORM, "site": "News Site!"}, **{"x-inquiry-secret": secret})
-    assert status == 422
-
-
-def test_a_cross_site_browser_post_is_refused(client: Client, notifier: FakeNotifier) -> None:
-    assert post(client, FORM, origin="https://evil.example") == 403
-    assert post(client, FORM, origin="http://testserver") == 201
-    assert Inquiry.objects.count() == 1
-
-
-def test_a_form_encoded_post_is_refused(client: Client) -> None:
-    response = client.post(URL, FORM)  # what a hostile <form> on another site can send
-    assert response.status_code in (400, 403, 415, 422)
-    assert Inquiry.objects.count() == 0
+    assert KitInquiry.objects.count() == 1
 
 
 def test_the_discord_payload_cannot_ping_anyone_and_respects_limits() -> None:
@@ -180,97 +156,85 @@ def test_the_discord_payload_cannot_ping_anyone_and_respects_limits() -> None:
     assert len(embed["title"]) <= 256 and len(embed["description"]) <= 4096
 
 
-@pytest.fixture
-def owner_client(client: Client) -> Client:
-    User.objects.create_superuser("owner", "o@example.com", "correct-horse-battery")
-    client.login(username="owner", password="correct-horse-battery")
-    return client
-
-
-def test_admin_shows_site_and_kind_and_filters_unhandled(owner_client: Client) -> None:
-    open_one = Inquiry.objects.create(
-        site="news", kind="제안", name="열린", contact="a", message="m"
+def receive(**changes: str) -> str:
+    row = submit(
+        Submission(**{"name": "홍", "email": "a@b.co", "body": "안녕", "kind": "문의", **changes}),
+        ip="203.0.113.1",
     )
-    done = Inquiry.objects.create(name="끝난", contact="b", message="m")
-    from services.inquiries import mark_handled
-
-    mark_handled(done.pk)
-
-    page = owner_client.get("/admin/content/inquiry/").content.decode()
-    assert "열린" in page and "끝난" in page and "news" in page and "제안" in page
-
-    filtered = owner_client.get("/admin/content/inquiry/?handled=no").content.decode()
-    assert "열린" in filtered and "끝난" not in filtered
-    assert open_one.pk
+    assert row is not None
+    return row.pk
 
 
-def test_admin_action_marks_inquiries_handled(owner_client: Client) -> None:
-    a = Inquiry.objects.create(name="a", contact="c", message="m")
-    b = Inquiry.objects.create(name="b", contact="c", message="m")
-    owner_client.post(
-        "/admin/content/inquiry/",
-        {"action": "mark_done", "_selected_action": [a.pk]},
-        follow=True,
-    )
-    a.refresh_from_db()
-    b.refresh_from_db()
-    assert a.handled_at is not None and b.handled_at is None
-    first = a.handled_at
+def test_the_mcp_tool_lists_inquiries_with_their_text_opened(mcp: McpClient) -> None:
+    mine = receive(body="안녕\n\n---\n회사: 가나다\n사이트: news", phone="010-1234-5678")
+    receive(name="김", body="견적", email="d@e.fg")
 
-    owner_client.post(
-        "/admin/content/inquiry/", {"action": "mark_done", "_selected_action": [a.pk]}
-    )
-    a.refresh_from_db()
-    assert a.handled_at == first
+    items = ok(mcp, "list_inquiries", {"unhandled_only": True})["items"]
+
+    assert isinstance(items, list) and len(items) == 2
+    listed = next(item for item in items if isinstance(item, dict) and item["id"] == mine)
+    assert {k: v for k, v in listed.items() if k != "created_at"} == {
+        "id": mine,
+        "site": "news",
+        "kind": "문의",
+        "name": "홍",
+        "company": "가나다",
+        "contact": "a@b.co · +821012345678",
+        "message": "안녕",
+        "handled_at": None,
+    }
 
 
-@pytest.mark.parametrize("kind", ["문의", "제안", "신규 개발", "유지보수", "기타"])
-def test_every_inquiry_kind_is_accepted_saved_and_named_in_the_alert(
-    client: Client, notifier: FakeNotifier, kind: str
+def test_the_mcp_tool_marks_an_inquiry_handled_once(mcp: McpClient) -> None:
+    mine = receive()
+    receive(name="김")
+
+    first = ok(mcp, "mark_inquiry_handled", {"inquiry_id": mine})
+    again = ok(mcp, "mark_inquiry_handled", {"inquiry_id": mine})
+    assert first["handled_at"] and again["handled_at"] == first["handled_at"]  # the first stays
+    left = ok(mcp, "list_inquiries", {"unhandled_only": True})["items"]
+    assert isinstance(left, list) and [i["name"] for i in left if isinstance(i, dict)] == ["김"]
+    assert refused(mcp, "mark_inquiry_handled", {"inquiry_id": "no-such-id"})
+
+
+def test_the_migration_copies_old_rows_into_the_inbox_once(
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    assert post(client, {**FORM, "kind": kind}) == 201
+    migration = import_module("content.migrations.0036_inquiries_to_kit")
+    now = timezone.now()
+    handled = now - timedelta(days=1)
+    old = Inquiry.objects.create(
+        name="김대표",
+        company="가나다",
+        site="news",
+        kind="제안",
+        contact="Han@Example.com 010-1234-5678",
+        message="견적 문의",
+    )
+    done = Inquiry.objects.create(name="이", contact="02-123-4567", message="끝난 건")
+    bad = Inquiry.objects.create(name="박", contact="카카오톡 hanul", message="연락처 없음")
+    Inquiry.objects.filter(pk=old.pk).update(created_at=now - timedelta(days=30))
+    Inquiry.objects.filter(pk=done.pk).update(
+        created_at=now - timedelta(days=3), handled_at=handled
+    )
 
-    assert Inquiry.objects.get().kind == kind
-    assert kind in notifier.sent[0].title
-    assert ("구분", kind) in [(f.name, f.value) for f in notifier.sent[0].fields]
+    migration.import_inquiries(apps, None)
+    assert capsys.readouterr().out == (
+        f"kit_inquiry import: imported=2 skipped=0 rejected=1 (old ids: {bad.pk} email,phone)\n"
+    )
+    first, second = KitInquiry.objects.order_by("received_at")
+    assert (first.name, first.email, str(first.phone), first.kind, first.status) == (
+        "김대표",
+        "han@example.com",
+        "+821012345678",
+        "제안",
+        "open",
+    )
+    assert first.body == "견적 문의\n\n---\n회사: 가나다\n사이트: news"
+    assert abs(first.received_at - (now - timedelta(days=30))) < timedelta(seconds=1)
+    assert (second.status, second.kind, second.answered_at) == ("answered", "문의", handled)
+    assert Inquiry.objects.count() == 3  # the old table is the way back
 
-
-def test_an_unknown_kind_is_still_refused_and_the_default_stays_inquiry(client: Client) -> None:
-    assert post(client, {**FORM, "kind": "광고"}) == 422
-    assert Inquiry.objects.count() == 0
-    without_kind = {k: v for k, v in FORM.items() if k != "kind"}
-    assert post(client, without_kind) == 201
-    assert Inquiry.objects.get().kind == Inquiry.Kind.INQUIRY
-
-
-def test_admin_lists_and_filters_the_new_kinds(owner_client: Client) -> None:
-    Inquiry.objects.create(kind="신규 개발", name="가나", contact="a", message="m")
-    Inquiry.objects.create(kind="문의", name="다라", contact="b", message="m")
-
-    page = owner_client.get("/admin/content/inquiry/").content.decode()
-    assert "신규 개발" in page and "유지보수" in page  # list rows and the filter's choices
-
-    filtered = owner_client.get("/admin/content/inquiry/", {"kind": "신규 개발"}).content.decode()
-    assert "가나" in filtered and "다라" not in filtered
-
-
-@pytest.mark.usefixtures("services")
-@pytest.mark.parametrize(
-    "slug", ["rag-chatbot", "mcp-integration", "claude-code-automation", "ai-work-automation"]
-)
-def test_each_service_is_an_inquiry_kind_by_its_name(
-    client: Client, notifier: FakeNotifier, slug: str
-) -> None:
-    kind = Service.objects.get(slug=slug).inquiry_kind
-    assert kind in Inquiry.Kind.values
-    assert post(client, {**FORM, "kind": kind}) == 201
-    saved = Inquiry.objects.get()
-    assert saved.kind == kind
-    assert kind in notifier.sent[0].title
-    assert len(saved.kind) == len(kind)  # not cut by the column
-
-
-def test_admin_shows_an_offering_kind(owner_client: Client) -> None:
-    Inquiry.objects.create(kind="Claude Code 자동화", name="마바", contact="c", message="m")
-    page = owner_client.get("/admin/content/inquiry/").content.decode()
-    assert "Claude Code 자동화" in page
+    migration.import_inquiries(apps, None)  # run again: nothing is added
+    assert capsys.readouterr().out.startswith("kit_inquiry import: imported=0 skipped=2 rejected=1")
+    assert KitInquiry.objects.count() == 2

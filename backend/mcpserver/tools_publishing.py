@@ -52,7 +52,7 @@ class ListInquiriesInput(BaseModel):
 class InquiryIdInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    inquiry_id: int
+    inquiry_id: str = Field(description="The id from list_inquiries (a 26-character code).")
 
 
 class EventsInput(SlugInput):
@@ -167,12 +167,15 @@ def retry_pdf(ctx: ToolContext, args: PdfInput) -> ToolResult:
     read_only=True,
     description=(
         "Inquiries from visitors, newest first, with site and kind (문의/…). unhandled_only hides "
-        "the ones already marked handled."
+        "the ones already marked handled. Each row's contact details are opened from the sealed "
+        "store, which is logged."
     ),
 )
 def list_inquiries(ctx: ToolContext, args: ListInquiriesInput) -> ToolResult:
     return many(
-        lambda: inquiries.list_inquiries(unhandled_only=args.unhandled_only, limit=args.limit)
+        lambda: inquiries.list_inquiries(
+            ctx.principal, unhandled_only=args.unhandled_only, limit=args.limit
+        )
     )
 
 
@@ -186,7 +189,7 @@ def list_inquiries(ctx: ToolContext, args: ListInquiriesInput) -> ToolResult:
     ),
 )
 def mark_inquiry_handled(ctx: ToolContext, args: InquiryIdInput) -> ToolResult:
-    return one(lambda: inquiries.mark_handled(args.inquiry_id))
+    return one(lambda: inquiries.mark_handled(ctx.principal, args.inquiry_id))
 
 
 @tool(

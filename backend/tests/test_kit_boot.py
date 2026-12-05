@@ -103,5 +103,8 @@ def test_scope_map_parsed_from_locked_kit() -> None:
     (issuer,) = trusted_issuers()
     assert issuer.iss == "https://auth.sandcorp.co.kr"
     assert issuer.audience == "https://sandcorp.co.kr/mcp"
-    assert issuer.effective_scopes(frozenset({"admin"})) == {"portfolio.*"}
+    assert issuer.effective_scopes(frozenset({"admin"})) == {
+        "portfolio.*",
+        *settings.INQUIRY_OWNER_SCOPES,
+    }
     assert issuer.effective_scopes(frozenset({"login"})) == {"login"}

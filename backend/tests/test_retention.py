@@ -228,3 +228,19 @@ def test_an_existing_ledger_folder_gets_the_lines(tmp_path: Path) -> None:
 
     lines = list((tmp_path / "_purge-ledger").glob("*.jsonl"))
     assert len(lines) == 1 and "content.Inquiry" in lines[0].read_text()
+
+
+def test_inbox_inquiries_older_than_a_year_are_deleted_too() -> None:
+    from sandcorp_kit.inquiry.models import Inquiry as KitInquiry
+    from sandcorp_kit.inquiry.service import Submission, submit
+
+    def receive(name: str, age: timedelta) -> None:
+        row = submit(Submission(name=name, email="a@example.com", body="안녕", kind="문의"), ip="1")
+        assert row is not None
+        KitInquiry.objects.filter(pk=row.pk).update(received_at=timezone.now() - age)
+
+    receive("old", timedelta(days=366))
+    receive("recent", timedelta(days=364))
+
+    assert retention.prune().inquiries == 1
+    assert [row.name for row in KitInquiry.objects.all()] == ["recent"]

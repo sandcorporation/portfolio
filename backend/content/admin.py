@@ -15,7 +15,6 @@ from adapters.storage import StorageNotConfigured, get_storage
 from content.models import (
     BlogPost,
     Client,
-    Inquiry,
     Media,
     PdfJob,
     PortfolioItem,
@@ -30,7 +29,6 @@ from content.models import (
     TipCategory,
 )
 from services import access_code_box, publishing, runtime_settings
-from services import inquiries as inquiry_service
 from services import media as media_service
 from services import pdf as pdf_service
 from services import proposals as proposal_service
@@ -861,47 +859,8 @@ class ProposalRevisionAdmin(_RevisionAdmin):
         return False
 
 
-if TYPE_CHECKING:
-    _InquiryAdmin = admin.ModelAdmin[Inquiry]
-else:
-    _InquiryAdmin = admin.ModelAdmin
-
-
-class HandledFilter(admin.SimpleListFilter):
-    title = "처리 상태"
-    parameter_name = "handled"
-
-    def lookups(
-        self, request: HttpRequest, model_admin: admin.ModelAdmin[Inquiry]
-    ) -> list[tuple[str, str]]:
-        return [("no", "미처리"), ("yes", "처리 완료")]
-
-    def queryset(self, request: HttpRequest, queryset: QuerySet[Inquiry]) -> QuerySet[Inquiry]:
-        if self.value() == "no":
-            return queryset.filter(handled_at__isnull=True)
-        if self.value() == "yes":
-            return queryset.filter(handled_at__isnull=False)
-        return queryset
-
-
-@admin.register(Inquiry)
-class InquiryAdmin(_InquiryAdmin):
-    list_display = ("created_at", "site", "kind", "name", "company", "contact", "handled_at")
-    list_filter = (HandledFilter, "site", "kind")
-    search_fields = ("name", "company", "contact", "message")
-    readonly_fields = ("site", "kind", "name", "company", "contact", "message", "created_at")
-    fields = (*readonly_fields, "handled_at")
-    actions = ("mark_done",)
-
-    def has_add_permission(self, request: HttpRequest) -> bool:
-        return False
-
-    @admin.action(description="처리 완료로 표시")
-    def mark_done(self, request: HttpRequest, queryset: QuerySet[Inquiry]) -> None:
-        ids = list(queryset.values_list("pk", flat=True))
-        for inquiry_id in ids:
-            inquiry_service.mark_handled(inquiry_id)
-        self.message_user(request, f"{len(ids)}건을 처리 완료로 표시했습니다.", messages.SUCCESS)
+# The inquiry inbox's admin is the kit's (`sandcorp_kit.inquiry.admin`, issue 123). The old
+# plaintext table (`content.Inquiry`) is not shown: it only waits for its removal.
 
 
 @admin.register(ProposalEvent)
