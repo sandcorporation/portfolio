@@ -5,9 +5,10 @@ name, email, phone and body are sealed on the way in; `kind`, the received time 
 state come across as they were (`handled_at` becomes `answered_at`). The old row number is the
 kit's `external_ref`, so a row already copied is skipped and running this again adds nothing.
 
-- `contact` was one free-text box; it is read as an email and/or a phone number. A row with
-  neither (or any other row the kit refuses) is not copied; it stays in the old table and is
-  named in the output line.
+- `contact` was one free-text box. The kit keeps it whole (`contact`, sealed) and takes an email
+  and a phone number read out of it when there are any, so no row is refused for the way its
+  contact was written. A row the kit still refuses stays in the old table and is named in the
+  output line.
 - `company` and a non-default `site` go after the message as `회사: …` / `사이트: …` lines
   (`services.inquiries.compose_body` reads them back). The helpers are copied here on purpose:
   a migration must not change when the app code does.
@@ -27,6 +28,21 @@ _DIGITS = re.compile(r"\+?\d[\d\s().-]{5,}\d")
 
 
 def _split_contact(contact):
+    """(email, phone) read out of the old free-text box; either may be empty. The raw text goes
+    to the kit as `contact` beside them, so a row is never refused for how it was written."""
+    from sandcorp_kit.core.errors import Rejected
+    from sandcorp_kit.core.phone import InvalidPhone, parse
+    from sandcorp_kit.inquiry.service import Submission, validate
+
+    def kept(value, field):
+        if not value:
+            return ""
+        try:
+            validate(Submission(name="-", body="-", contact="-", **{field: value}))
+        except Rejected:
+            return ""
+        return value
+
     text = contact.strip()
     email = ""
     found = _EMAIL.search(text)
@@ -34,8 +50,6 @@ def _split_contact(contact):
         email = found.group(0)
         text = f"{text[: found.start()]} {text[found.end() :]}".strip(" ,;/|·")
     phone = ""
-    from sandcorp_kit.core.phone import InvalidPhone, parse
-
     for candidate in (text, *(m.group(0) for m in _DIGITS.finditer(text))):
         if not candidate or phone:
             continue
@@ -43,7 +57,7 @@ def _split_contact(contact):
             phone = parse(candidate).canonical
         except InvalidPhone:
             phone = ""
-    return email, phone
+    return kept(email, "email"), kept(phone, "phone")
 
 
 def _body(message, company, site):
@@ -87,6 +101,7 @@ def import_inquiries(apps, schema_editor):
                     name=row.name,
                     email=email,
                     phone=phone,
+                    contact=row.contact,
                     kind=row.kind,
                     body=_body(row.message, row.company, row.site),
                     received_at=row.created_at,
@@ -111,7 +126,7 @@ def import_inquiries(apps, schema_editor):
 class Migration(migrations.Migration):
     dependencies = [
         ("content", "0035_blogpost_featured"),
-        ("kit_inquiry", "0003_submit_attempt"),
+        ("kit_inquiry", "0004_contact_raw"),
         # The import writes audit and access-log rows and resolves the tenant: those tables first.
         ("kit_core", "0006_slot_binding"),
         ("kit_audit", "0001_initial"),

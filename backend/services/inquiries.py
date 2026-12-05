@@ -14,6 +14,7 @@ and the listing keep the shape they always had.
 import logging
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Literal
@@ -96,8 +97,10 @@ class Received:
 
 
 def split_contact(contact: str) -> tuple[str, str]:
-    """The form's one `contact` as (email, phone): an address anywhere in it, and what is left
-    as a phone number. Neither is `Rejected` — the kit keeps no free-text contact."""
+    """What the form's one `contact` box holds as (email, phone): an address anywhere in it, and
+    the rest (or a digit run in it) as a phone number. Either may be empty — the kit keeps the
+    whole text beside them, so nothing is refused for the way it was written. Only values the
+    kit itself accepts are returned, so they can never fail the receipt."""
     text = contact.strip()
     email = ""
     found = _EMAIL.search(text)
@@ -112,9 +115,18 @@ def split_contact(contact: str) -> tuple[str, str]:
             phone = parse_phone(candidate).canonical
         except InvalidPhone:  # words around the number ("카톡 010-…"): try the number alone
             phone = ""
-    if not email and not phone:
-        raise Rejected.at("contact", "이메일 또는 전화번호로 적어 주세요")
-    return email, phone
+    return _kept(email, "email"), _kept(phone, "phone")
+
+
+def _kept(value: str, field: str) -> str:
+    """`value` if the kit takes it in that box, else empty (the raw contact still travels)."""
+    if not value:
+        return ""
+    try:
+        kit.validate(kit.Submission(name="-", body="-", contact="-", **{field: value}))
+    except kit_errors.Rejected:
+        return ""
+    return value
 
 
 def compose_body(message: str, *, company: str, site: str) -> str:
@@ -180,6 +192,7 @@ def submit(data: NewInquiry, *, trusted: bool, ip: str) -> Received:
         name=data.name,
         email=email,
         phone=phone,
+        contact=data.contact,
         body=compose_body(data.message, company=data.company, site=site),
         kind=data.kind,
         honeypot="" if trusted else data.website,
@@ -215,10 +228,12 @@ def submit(data: NewInquiry, *, trusted: bool, ip: str) -> Received:
 
 def _out(principal: Principal, row: Inquiry) -> InquiryOut:
     try:
-        shown = reveal(principal, row, ["name", "email", "phone", "body"], reason=REVEAL_REASON)
+        shown = reveal(
+            principal, row, ["name", "email", "phone", "contact", "body"], reason=REVEAL_REASON
+        )
     except kit_errors.NeedsHuman:  # a sealed value the key ring cannot open: say so, list the rest
         logger.warning("inquiry %s is unreadable", row.pk)
-        shown = {"name": UNREADABLE, "email": "", "phone": "", "body": UNREADABLE}
+        shown = {"name": UNREADABLE, "email": "", "phone": "", "contact": "", "body": UNREADABLE}
     message, company, site = split_body(str(shown["body"]))
     return InquiryOut(
         id=row.pk,
@@ -226,11 +241,16 @@ def _out(principal: Principal, row: Inquiry) -> InquiryOut:
         kind=row.kind,
         name=str(shown["name"]),
         company=company,
-        contact=" · ".join(v for v in (str(shown["email"]), str(shown["phone"])) if v),
+        contact=str(shown["contact"]) or _read_back(shown),
         message=message,
         created_at=row.received_at,
         handled_at=row.answered_at or row.closed_at,
     )
+
+
+def _read_back(shown: Mapping[str, object]) -> str:
+    """An inquiry with no raw contact (made outside the form) shows its email and phone."""
+    return " · ".join(v for v in (str(shown["email"]), str(shown["phone"])) if v)
 
 
 def list_inquiries(

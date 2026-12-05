@@ -126,14 +126,24 @@ def test_the_contact_box_is_read_as_an_email_and_or_a_phone(
 ) -> None:
     assert post(client, {**FORM, "contact": contact}) == 201
     saved = KitInquiry.objects.get()
-    assert (saved.email, str(saved.phone)) == (email, phone)
+    assert (saved.email, str(saved.phone), saved.contact) == (email, phone, contact)
 
 
-def test_a_contact_that_is_neither_is_refused_and_nothing_is_kept(
-    client: Client, notifier: FakeNotifier
+@pytest.mark.parametrize(
+    "contact",
+    ["+1 (555) 010-2030 ext 9", "카톡 abc123 / 01012345678", "카카오톡 hanul"],
+)
+def test_a_contact_the_kit_cannot_read_is_kept_whole_and_received(
+    client: Client, notifier: FakeNotifier, secret: str, contact: str
 ) -> None:
-    assert post(client, {**FORM, "contact": "카카오톡 hanul"}) == 422
-    assert KitInquiry.objects.count() == 0 and notifier.sent == []
+    """What the news site lets through (an address, or nine digits) is never a 4xx here: a 4xx is
+    a permanent failure for that server and the inquiry would be lost."""
+    body = {**FORM, "site": "news", "contact": contact}
+    assert post(client, body, **{"x-inquiry-secret": secret}) == 201
+    assert post(client, {**FORM, "contact": contact}) == 201  # and the browser form likewise
+
+    assert [row.contact for row in KitInquiry.objects.all()] == [contact, contact]
+    assert post(client, {**FORM, "contact": "  "}) == 422  # an empty box is still refused
 
 
 def test_the_kinds_the_form_accepts_are_the_kinds_the_inbox_takes(settings: Settings) -> None:
@@ -167,11 +177,15 @@ def receive(**changes: str) -> str:
 
 def test_the_mcp_tool_lists_inquiries_with_their_text_opened(mcp: McpClient) -> None:
     mine = receive(body="안녕\n\n---\n회사: 가나다\n사이트: news", phone="010-1234-5678")
-    receive(name="김", body="견적", email="d@e.fg")
+    receive(name="김", body="견적", contact="카톡 hanul")
 
     items = ok(mcp, "list_inquiries", {"unhandled_only": True})["items"]
 
     assert isinstance(items, list) and len(items) == 2
+    assert {i["contact"] for i in items if isinstance(i, dict)} == {
+        "a@b.co · +821012345678",
+        "카톡 hanul",
+    }
     listed = next(item for item in items if isinstance(item, dict) and item["id"] == mine)
     assert {k: v for k, v in listed.items() if k != "created_at"} == {
         "id": mine,
@@ -212,17 +226,15 @@ def test_the_migration_copies_old_rows_into_the_inbox_once(
         message="견적 문의",
     )
     done = Inquiry.objects.create(name="이", contact="02-123-4567", message="끝난 건")
-    bad = Inquiry.objects.create(name="박", contact="카카오톡 hanul", message="연락처 없음")
+    Inquiry.objects.create(name="박", contact="+1 (555) 010-2030 ext 9", message="섞인 연락처")
     Inquiry.objects.filter(pk=old.pk).update(created_at=now - timedelta(days=30))
     Inquiry.objects.filter(pk=done.pk).update(
         created_at=now - timedelta(days=3), handled_at=handled
     )
 
     migration.import_inquiries(apps, None)
-    assert capsys.readouterr().out == (
-        f"kit_inquiry import: imported=2 skipped=0 rejected=1 (old ids: {bad.pk} email,phone)\n"
-    )
-    first, second = KitInquiry.objects.order_by("received_at")
+    assert capsys.readouterr().out == ("kit_inquiry import: imported=3 skipped=0 rejected=0\n")
+    first, second, third = KitInquiry.objects.order_by("received_at")
     assert (first.name, first.email, str(first.phone), first.kind, first.status) == (
         "김대표",
         "han@example.com",
@@ -233,8 +245,10 @@ def test_the_migration_copies_old_rows_into_the_inbox_once(
     assert first.body == "견적 문의\n\n---\n회사: 가나다\n사이트: news"
     assert abs(first.received_at - (now - timedelta(days=30))) < timedelta(seconds=1)
     assert (second.status, second.kind, second.answered_at) == ("answered", "문의", handled)
+    assert (third.contact, third.body) == ("+1 (555) 010-2030 ext 9", "섞인 연락처")  # kept whole
+    assert first.contact == "Han@Example.com 010-1234-5678"
     assert Inquiry.objects.count() == 3  # the old table is the way back
 
     migration.import_inquiries(apps, None)  # run again: nothing is added
-    assert capsys.readouterr().out.startswith("kit_inquiry import: imported=0 skipped=2 rejected=1")
-    assert KitInquiry.objects.count() == 2
+    assert capsys.readouterr().out.startswith("kit_inquiry import: imported=0 skipped=3 rejected=0")
+    assert KitInquiry.objects.count() == 3
