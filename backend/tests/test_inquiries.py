@@ -17,6 +17,7 @@ from django.test import Client
 from pytest_django.fixtures import Settings
 from sandcorp_kit.inquiry.models import Inquiry as KitInquiry
 from sandcorp_kit.inquiry.service import Submission, submit
+from sandcorp_kit.privacy.models import AccessLog
 
 from adapters.fake_notify import ExplodingNotifier, FakeNotifier
 from adapters.notify import Notification, discord_payload
@@ -209,6 +210,61 @@ def test_the_mcp_tool_marks_an_inquiry_handled_once(mcp: McpClient) -> None:
     left = ok(mcp, "list_inquiries", {"unhandled_only": True})["items"]
     assert isinstance(left, list) and [i["name"] for i in left if isinstance(i, dict)] == ["김"]
     assert refused(mcp, "mark_inquiry_handled", {"inquiry_id": "no-such-id"})
+
+
+def _without_reveal(settings: Settings) -> None:
+    """The owner's token maps to every inbox scope except `privacy.reveal`."""
+    auth = settings.SANDCORP_KIT["AUTH"]
+    issuer = {
+        **auth["TRUSTED_ISSUERS"][0],
+        "scope_map": {"admin": ["portfolio.*", "inquiry.read", "inquiry.handle"]},
+    }
+    settings.SANDCORP_KIT = {
+        **settings.SANDCORP_KIT,
+        "AUTH": {**auth, "TRUSTED_ISSUERS": [issuer]},
+    }
+
+
+def _reveals() -> int:
+    """Text openings in the kit access log (its own `update` row for a handling is not one)."""
+    return AccessLog.objects.filter(action=AccessLog.Action.REVEAL).count()
+
+
+def _no_text_in(result: Mapping[str, object]) -> None:
+    flat = str(result)
+    for text in ("홍", "a@b.co", "010-1234-5678", "안녕", "가나다"):
+        assert text not in flat
+
+
+def test_marking_handled_shows_masked_values_even_without_the_reveal_scope(
+    mcp: McpClient, settings: Settings
+) -> None:
+    _without_reveal(settings)
+    mine = receive(body="안녕\n\n---\n회사: 가나다\n사이트: news", contact="010-1234-5678")
+    opened = _reveals()
+
+    result = ok(mcp, "mark_inquiry_handled", {"inquiry_id": mine})
+
+    assert (result["id"], result["kind"], result["site"]) == (mine, "문의", "news")
+    assert result["handled_at"]
+    assert KitInquiry.objects.get(pk=mine).status == "answered"
+    _no_text_in(result)
+    assert _reveals() == opened  # nothing was revealed
+
+
+def test_marking_handled_with_the_reveal_scope_still_shows_no_text(
+    mcp: McpClient,
+) -> None:
+    mine = receive(body="안녕\n\n---\n회사: 가나다", contact="010-1234-5678")
+    opened = _reveals()
+
+    result = ok(mcp, "mark_inquiry_handled", {"inquiry_id": mine})
+
+    _no_text_in(result)
+    assert _reveals() == opened
+    items = ok(mcp, "list_inquiries", {})["items"]
+    assert isinstance(items, list) and isinstance(items[0], dict) and items[0]["message"] == "안녕"
+    assert _reveals() > opened  # the listing is where text is opened
 
 
 def test_the_migration_copies_old_rows_into_the_inbox_once(

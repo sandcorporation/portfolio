@@ -185,7 +185,8 @@ def list_inquiries(ctx: ToolContext, args: ListInquiriesInput) -> ToolResult:
     scope=WRITE,
     args=InquiryIdInput,
     description=(
-        "Record that an inquiry was dealt with (idempotent: keeps the first handled time)."
+        "Record that an inquiry was dealt with (idempotent: keeps the first handled time). "
+        "The result shows masked values; the text itself is in list_inquiries."
     ),
 )
 def mark_inquiry_handled(ctx: ToolContext, args: InquiryIdInput) -> ToolResult:
