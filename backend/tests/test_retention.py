@@ -237,7 +237,7 @@ def test_inbox_inquiries_older_than_a_year_are_deleted_too() -> None:
     def receive(name: str, age: timedelta) -> None:
         row = submit(Submission(name=name, email="a@example.com", body="안녕", kind="문의"), ip="1")
         assert row is not None
-        KitInquiry.objects.filter(pk=row.pk).update(received_at=timezone.now() - age)
+        KitInquiry.objects.filter(pk=row.pk).update(received_at=row.received_at - age)
 
     receive("old", timedelta(days=366))
     receive("recent", timedelta(days=364))

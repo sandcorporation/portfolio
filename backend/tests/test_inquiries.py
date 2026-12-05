@@ -6,7 +6,7 @@ that the home form and the server relay still get the same requests and answers 
 """
 
 from collections.abc import Iterator, Mapping
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from importlib import import_module
 
 import pytest
@@ -14,7 +14,6 @@ from django.apps import apps
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import Client
-from django.utils import timezone
 from pytest_django.fixtures import Settings
 from sandcorp_kit.inquiry.models import Inquiry as KitInquiry
 from sandcorp_kit.inquiry.service import Submission, submit
@@ -35,6 +34,7 @@ FORM = {
     "message": "견적 문의",
 }
 SECRET = "shared-secret-value"
+NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)
@@ -201,7 +201,7 @@ def test_the_migration_copies_old_rows_into_the_inbox_once(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     migration = import_module("content.migrations.0036_inquiries_to_kit")
-    now = timezone.now()
+    now = NOW
     handled = now - timedelta(days=1)
     old = Inquiry.objects.create(
         name="김대표",
