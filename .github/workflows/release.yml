@@ -32,7 +32,7 @@ jobs:
   # 하나라도 못 가리거나 어긋나면(PR 없음·직접 push·base가 그 사이 움직여 tree가 다름·API 오류) 건너뛰지 않는다 — 안전 쪽.
   plan:
     runs-on: ubuntu-slim
-    timeout-minutes: 3
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -81,7 +81,7 @@ jobs:
     needs: [plan]
     if: needs.plan.outputs.skip_check == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     continue-on-error: true
     permissions:
       contents: read
@@ -254,7 +254,7 @@ jobs:
     needs: [check]
     if: failure()
     runs-on: ubuntu-slim
-    timeout-minutes: 2
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:
@@ -266,7 +266,7 @@ jobs:
     needs: [image]
     if: failure()
     runs-on: ubuntu-slim
-    timeout-minutes: 2
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:
@@ -288,7 +288,7 @@ jobs:
       (needs.check.result == 'success' ||
       (needs.check.result == 'skipped' && needs.plan.outputs.skip_check == 'true')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: write
     # 승격이 겹치지 않게 저장소 전체에서 하나씩. 끊지 않고 줄 세운다 —

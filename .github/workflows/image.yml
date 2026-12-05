@@ -93,7 +93,7 @@ jobs:
   # PR 검사(pr-check.yml)가 미러에서 digest로 받는다. 이 잡이 실패해도 배포를 막지 않는다(PR 검사는 Docker Hub로 되돌아간다).
   mirror:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 10
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
