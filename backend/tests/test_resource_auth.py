@@ -183,7 +183,7 @@ def test_missing_scope_is_403_insufficient_scope(
     )
     assert response.status_code == 403  # connecting works; the tool's scope is what is missing
     assert response["WWW-Authenticate"].startswith('Bearer error="insufficient_scope", ')
-    assert 'scope="portfolio.read"' in response["WWW-Authenticate"]
+    assert 'scope="admin"' in response["WWW-Authenticate"]  # the issuer's name (kit 0.7.3)
 
 
 def test_scope_is_a_space_separated_set(client: Client, auth_server: SiteAuth) -> None:

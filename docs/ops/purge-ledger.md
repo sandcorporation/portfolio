@@ -1,6 +1,6 @@
 # 파기 원장 (#91)
 
-보유 기간 삭제(`services/retention.py`)는 sandcorp-kit `privacy.retention` 정책이다. 문의 1년 삭제와 제안서 열람 기록의 IP·User-Agent 1년 뒤 비우기를 `pdf_worker`가 하루 한 번(또는 `manage.py prune_personal_data`로 지금) 돌린다. 지울 때마다 키트가 **원장에 먼저 한 줄을 적고**(실패하면 아무것도 지우지 않는다), 같은 트랜잭션에서 지우고 감사 행·`PurgedSubject` 행을 남긴다.
+보유 기간 삭제(`services/retention.py`)는 sandcorp-kit `privacy.retention` 정책이다. 문의(받은 문의함 `kit_inquiry`의 키트 정책 `inquiry.keep`과, 지우기 전까지 남은 옛 `content.Inquiry` 표의 `inquiry.keep_1y`) 1년 삭제와 제안서 열람 기록의 IP·User-Agent 1년 뒤 비우기를 `pdf_worker`가 하루 한 번(또는 `manage.py prune_personal_data`로 지금) 돌린다. 지울 때마다 키트가 **원장에 먼저 한 줄을 적고**(실패하면 아무것도 지우지 않는다), 같은 트랜잭션에서 지우고 감사 행·`PurgedSubject` 행을 남긴다.
 
 원장은 DB 밖의 추가 전용 폴더다. 백업에서 DB를 되살려도 원장은 그대로라서, 이미 지운 사람을 알아채고 다시 지울 수 있다. 줄에는 개인정보가 없다(모델 이름·기본 키·정책 이름·동작·시각).
 

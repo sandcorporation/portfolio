@@ -27,11 +27,11 @@ def reject_reason(kit_auth: KitSiteAuth, **claims: object) -> str:
     return raised.value.reason
 
 
-def test_owner_token_is_accepted(kit_auth: KitSiteAuth) -> None:
+def test_owner_token_is_accepted(kit_auth: KitSiteAuth, settings: Settings) -> None:
     access = validate_access_token(kit_auth.issue())
     assert access.sub == "owner"
     assert access.raw_scopes == frozenset({"admin"})
-    assert access.scopes == frozenset({"portfolio.*"})
+    assert access.scopes == frozenset({"portfolio.*", *settings.INQUIRY_OWNER_SCOPES})
 
 
 def test_other_sub_rejected(kit_auth: KitSiteAuth) -> None:

@@ -1,6 +1,9 @@
 """Personal data the privacy policy (/privacy, issue 201) promises to drop after a year.
 
-- Inquiries: the whole row, a year after it came in (`Inquiry.created_at`).
+- Inquiries: the whole row, a year after it came in. The inbox is the kit's `kit_inquiry` (issue
+  123; its own `inquiry.keep` policy, basis `received_at`). The old plaintext table
+  (`content.Inquiry`) keeps its policy until the table is dropped, so what is left in it is purged
+  too. Spent IP-limit rows (`SubmitAttempt`) go with each run: the kit's scheduler does not run.
 - Proposal views: the IP address and User-Agent of each `ProposalEvent`, a year after the event.
   The event itself stays, so the proposal's history still says when it was opened.
 
@@ -25,6 +28,8 @@ from django.db.models import Q
 from django.utils import timezone
 from sandcorp_kit.core.context import default_tenant, with_tenant
 from sandcorp_kit.core.ext.adapter import Adapter
+from sandcorp_kit.inquiry import attempts as inquiry_attempts
+from sandcorp_kit.inquiry import retention as kit_inquiry_retention
 from sandcorp_kit.privacy import slots as privacy_slots
 from sandcorp_kit.privacy.retention import RetentionPolicy, register, run_policy
 
@@ -93,7 +98,8 @@ def prune(now: datetime | None = None) -> Pruned:
     # `<`. Datetimes here have microsecond resolution, so one microsecond earlier is the same.
     at = (now or timezone.now()) - timedelta(microseconds=1)
     with with_tenant(default_tenant()):
-        inquiries = run_policy(INQUIRY_POLICY, at)
+        inquiries = run_policy(INQUIRY_POLICY, at) + run_policy(kit_inquiry_retention.policy(), at)
+        inquiry_attempts.purge_expired()
         events = run_policy(PROPOSAL_EVENT_POLICY, at)
     return Pruned(inquiries=inquiries, proposal_events=events)
 

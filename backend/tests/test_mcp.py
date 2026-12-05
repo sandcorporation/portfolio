@@ -574,7 +574,7 @@ def test_scope_challenge_for_login_only_token(client: Client, auth_server: SiteA
     )
     assert response.status_code == 403
     assert 'error="insufficient_scope"' in response["WWW-Authenticate"]
-    assert 'scope="portfolio.read"' in response["WWW-Authenticate"]
+    assert 'scope="admin"' in response["WWW-Authenticate"]  # the issuer's name (kit 0.7.3)
     assert response.json()["error"]["code"] == -32003
 
 

@@ -11,7 +11,7 @@ from sandcorp_kit.mcp.registry import TOOLS
 
 from adapters.fake_storage import FakeObjectStorage
 from adapters.storage import Bucket
-from content.models import BlogPost, Inquiry, Media, Proposal, ProposalEvent
+from content.models import BlogPost, Media, Proposal, ProposalEvent
 from services import proposal_events
 from tests.site_auth import SiteAuth
 from tests.test_mcp import McpClient
@@ -189,21 +189,6 @@ def test_publish_shows_the_access_code_only_in_its_response(
     assert ok(mcp, "revoke", {"slug": slug})["status"] == "revoked"
     assert "회수" in refused(mcp, "publish", {"slug": slug})
     assert refused(mcp, "get_revision", {"slug": slug, "number": 9})
-
-
-def test_inquiries_list_then_mark_handled(mcp: McpClient) -> None:
-    mine = Inquiry.objects.create(
-        name="홍", contact="a@b.c", message="안녕", kind="문의", site="news"
-    )
-    Inquiry.objects.create(name="김", contact="d@e.f", message="견적", kind="문의")
-    items = ok(mcp, "list_inquiries", {"unhandled_only": True})["items"]
-    assert len(items) == 2 and {i["site"] for i in items} == {"news", "portfolio"}
-
-    handled = ok(mcp, "mark_inquiry_handled", {"inquiry_id": mine.pk})
-    assert handled["handled_at"]
-    left = ok(mcp, "list_inquiries", {"unhandled_only": True})["items"]
-    assert [i["name"] for i in left] == ["김"]
-    assert refused(mcp, "mark_inquiry_handled", {"inquiry_id": 99999})
 
 
 def test_view_events_are_listed(mcp: McpClient) -> None:
