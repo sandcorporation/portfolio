@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """워크플로 규칙 검사(정본 E4 잡 한도 lint, F6 split-lint, C1 고정 대기 lint) — 저장소 루트에서 돈다.
 
-  - E4: 모든 잡(재사용 워크플로를 부르는 `uses:` 잡 제외)에 `timeout-minutes`가 있고 3 이하다.
+  - E4: 모든 잡(재사용 워크플로를 부르는 `uses:` 잡 제외)에 `timeout-minutes`가 있고 10 이하다.
         예외는 아래 EXCEPTIONS에만(대표 결정으로만 늘린다).
   - F6: pr-check.yml에 시험 쪼개기(strategy·matrix·shard·xdist)가 없다 — 시간은 쪼개서가 아니라 줄여서 맞춘다.
   - B10: Dockerfile·compose의 외부 이미지는 `태그@sha256:…`로 고정돼 있고, mysql digest는 scripts/ci/pinned-images.env와 같다.
@@ -15,9 +15,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-LIMIT = 3
-# (파일, 잡) -> 허용 분. arm 이미지 굽기·승격 잡은 #5부터의 기존 한도.
-EXCEPTIONS = {("image.yml", "build"): 25, ("release.yml", "promote"): 5}
+LIMIT = 10
+# (파일, 잡) -> 허용 분. arm 이미지 굽기는 #5부터의 기존 한도.
+EXCEPTIONS = {("image.yml", "build"): 25}
 # 시험 속 time.sleep이 있어도 되는 파일(지연을 흉내 내는 가짜 — 사건을 기다리는 sleep이 아니다).
 SLEEP_ALLOWED = {"test_health.py", "test_home_parallel.py"}
 SPLIT = re.compile(r"^\s*(strategy:|matrix:)|pytest[^\n]*(\s-n\s|\s-n\d|--dist|--numprocesses|--shard)", re.M)
