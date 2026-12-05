@@ -12,6 +12,15 @@ Default canonical labels: needs-triage, needs-info, ready-for-agent, ready-for-h
 
 Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+## Git
+
+이슈·명세·브랜치·커밋·PR 규칙은 project-bootstrap references/6-git-conventions.md 를 따른다.
+
+예외(이 저장소에만 있는 것):
+- staging 흐름: 리뷰 순환 모음 갈래는 `staging`이고 staging→main 은 merge commit(squash 아님)이다. base가 `staging`인 PR은 PR 검사가 안 돌아(`pr-check.yml`의 `branches-ignore: [staging]`) 같은 브랜치를 base `main`으로 열어 검사한다.
+- staging 병합 PR의 `Closes`는 이슈를 닫지 않으니 staging→main PR 본문에 `Closes`를 모은다.
+- 이 파일과 코드의 `#N`·`issue N`은 2026-11-09 재생성 전 번호로 비공개 `portfolio-archive`의 이슈다(아래 작업 흐름).
+
 ## 작업 흐름
 
 - 작업자는 Orca 워커로 띄우고, Orca가 이슈마다 만든 워크트리(브랜치도 Orca가 정함)에서 작업해 `origin/main`으로 PR을 연다. 끝나면 조율자가 그 워크트리를 Orca로 지운다.
