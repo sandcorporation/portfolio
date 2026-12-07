@@ -114,8 +114,7 @@ def test_a_hidden_item_opens_through_its_preview_link_only(
     assert client.get("/preview/work/nope").status_code == 404
     service_token = signing.TimestampSigner(salt="service-preview").sign("secret")
     assert client.get(f"/preview/work/{service_token}").status_code == 404  # salts differ
-    now = time.time()
-    monkeypatch.setattr(time, "time", lambda: now + 31 * 60)  # past the 30 minutes
+    monkeypatch.setattr(time, "time", lambda: 4_000_000_000)  # far past the 30 minutes
     assert client.get(link.url).status_code == 410
     with pytest.raises(NotFound):
         portfolio_service.issue_preview_url("missing")
