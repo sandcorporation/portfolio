@@ -144,7 +144,7 @@ def get_post(ctx: ToolContext, args: PostSlugInput) -> ToolResult:
     ),
 )
 def create_post(ctx: ToolContext, args: CreatePostInput) -> ToolResult:
-    return one(lambda: blog.create_post(args))
+    return one(lambda: blog.create_post(args), args.cover_media_id)
 
 
 @tool(
@@ -162,7 +162,7 @@ def create_post(ctx: ToolContext, args: CreatePostInput) -> ToolResult:
 )
 def update_post(ctx: ToolContext, args: UpdatePostInput) -> ToolResult:
     patch = blog.PostPatch.model_validate(args.model_dump(exclude={"slug"}, exclude_unset=True))
-    return one(lambda: blog.update_post(args.slug, patch))
+    return one(lambda: blog.update_post(args.slug, patch), patch.cover_media_id)
 
 
 @tool(

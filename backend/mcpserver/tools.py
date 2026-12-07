@@ -17,10 +17,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from sandcorp_kit.core.errors import KitError
 from sandcorp_kit.mcp.registry import ToolContext, tool
 
+from content.models import Media
 from documents.validation import BLOCK_TYPES, JSON
 from mcpserver.errors import ToolError, to_kit_error
 from services import blocks, portfolio, profile
 from services.errors import ServiceError
+from services.media import cover_size_warning
 
 type ToolResult = dict[str, JSON]
 
@@ -129,12 +131,23 @@ def _failure(exc: ServiceError) -> KitError:
     return to_kit_error(exc)
 
 
-def one(call: Callable[[], BaseModel]) -> ToolResult:
-    """Run a service call returning a model; a refusal becomes the tool's error."""
+def one(call: Callable[[], BaseModel], cover_id: int | None = None) -> ToolResult:
+    """Run a service call returning a model; a refusal becomes the tool's error.
+
+    `cover_id`: the cover just saved; a too small or too square one adds `warnings` (#133)."""
     try:
-        return call().model_dump(mode="json")
+        out: ToolResult = call().model_dump(mode="json")
     except ServiceError as exc:
         raise _failure(exc) from exc
+    return with_cover_warning(out, cover_id)
+
+
+def with_cover_warning(out: ToolResult, cover_id: int | None) -> ToolResult:
+    """Add `warnings` to a saved result when the cover image is below the recommended size."""
+    if cover_id is None:
+        return out
+    warning = cover_size_warning(Media.objects.filter(pk=cover_id).first())
+    return {**out, "warnings": [warning]} if warning else out
 
 
 def many(call: Callable[[], Sequence[BaseModel]]) -> ToolResult:
@@ -253,9 +266,10 @@ def get_portfolio(ctx: ToolContext, args: SlugInput) -> ToolResult:
 )
 def create_portfolio(ctx: ToolContext, args: CreateInput) -> ToolResult:
     try:
-        return portfolio.create_item(args).model_dump(mode="json")
+        out = portfolio.create_item(args).model_dump(mode="json")
     except ServiceError as exc:
         raise _failure(exc) from exc
+    return with_cover_warning(out, args.cover_media_id)
 
 
 @tool(
@@ -274,9 +288,10 @@ def update_portfolio(ctx: ToolContext, args: UpdateInput) -> ToolResult:
         args.model_dump(exclude={"slug"}, exclude_unset=True)
     )
     try:
-        return portfolio.update_item(args.slug, patch).model_dump(mode="json")
+        out = portfolio.update_item(args.slug, patch).model_dump(mode="json")
     except ServiceError as exc:
         raise _failure(exc) from exc
+    return with_cover_warning(out, patch.cover_media_id)
 
 
 @tool(
