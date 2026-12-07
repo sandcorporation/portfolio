@@ -33,15 +33,21 @@ start() {
     --innodb-doublewrite=OFF --skip-name-resolve
 }
 
+# 준비는 TCP 로 본다: 이미지 entrypoint 는 초기화 동안 소켓만 여는 임시 서버(--skip-networking)를 띄웠다
+# 끄고 진짜 서버를 다시 띄운다. 소켓으로 보면 임시 서버에 통과해 GRANT 가 꺼진 틈에 ERROR 2002 를 받는다.
+mysql_tcp() {
+  docker exec "$name" mysql -h127.0.0.1 -P3306 --protocol=tcp -uroot -p"$root_pw" "$@"
+}
+
 wait_ready() {
   local i
   for i in $(seq 1 120); do
-    docker exec "$name" mysql -uroot -p"$root_pw" -e "SELECT 1" >/dev/null 2>&1 && break
+    mysql_tcp -e "SELECT 1" >/dev/null 2>&1 && break
     [ "$i" = 120 ] && { echo "::error::시험 DB 가 뜨지 않았다"; docker logs --tail 20 "$name" || true; return 1; }
     sleep 0.5
   done
   # pytest-django 가 test_portfolio 를 만들고 지운다.
-  docker exec "$name" mysql -uroot -p"$root_pw" -e "GRANT ALL PRIVILEGES ON \`test\_portfolio\`.* TO 'portfolio'@'%';"
+  mysql_tcp -e "GRANT ALL PRIVILEGES ON \`test\_portfolio\`.* TO 'portfolio'@'%';"
 }
 
 case "${1:-}" in

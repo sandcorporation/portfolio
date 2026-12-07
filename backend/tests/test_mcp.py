@@ -13,6 +13,7 @@ from django.test import Client
 from sandcorp_kit.audit.models import AuditEvent
 from sandcorp_kit.mcp.registry import TOOLS
 
+from content.models import Media
 from documents.validation import BLOCK_TYPES, JSON, validate_document
 from services import blocks
 from services.blocks import EXAMPLES
@@ -724,3 +725,39 @@ def test_rate_limited_is_transient(mcp: McpClient, monkeypatch: pytest.MonkeyPat
     assert result["isError"] is True
     assert _text(result) == "잠시 후 다시 시도해 주세요"
     assert _obj(result["structuredContent"])["error"] == "unavailable"
+
+
+def _cover_media(pk: int, width: int, height: int) -> Media:
+    return Media.objects.create(
+        pk=pk,
+        object_key=f"cover-{pk}",
+        content_type="image/png",
+        size=1,
+        original_filename=f"cover-{pk}",
+        is_public=True,
+        uploaded_at="2026-01-01T00:00:00Z",
+        width=width,
+        height=height,
+    )
+
+
+@pytest.mark.django_db
+def test_update_portfolio_saves_a_narrow_cover_and_warns(mcp: McpClient) -> None:
+    narrow, wide = _cover_media(701, 1440, 900), _cover_media(702, 2400, 950)
+    mcp.call_tool("create_portfolio", {"slug": "cv", "title": "CV"})
+
+    saved = _obj(
+        mcp.call_tool("update_portfolio", {"slug": "cv", "cover_media_id": narrow.pk})[
+            "structuredContent"
+        ]
+    )
+    assert saved["cover_media_id"] == narrow.pk
+    warnings = saved["warnings"]
+    assert isinstance(warnings, list) and "1440x900" in str(warnings[0])
+
+    fine = _obj(
+        mcp.call_tool("update_portfolio", {"slug": "cv", "cover_media_id": wide.pk})[
+            "structuredContent"
+        ]
+    )
+    assert fine["cover_media_id"] == wide.pk and "warnings" not in fine

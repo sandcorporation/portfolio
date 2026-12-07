@@ -171,6 +171,30 @@ def read_image_size(
     return size
 
 
+# Recommended cover size (#133). The detail page shows the cover across the reading column plus
+# its 80px wings (frontend/src/styles.css `.page.post` --post-column/--post-wide, about 900px at
+# desktop widths) with `max-height: 80vh` and `object-fit: contain` (sandcorp-design
+# `.sc-prose-cover`): a squarer image is capped by that height and leaves empty sides. At 2:1 or
+# wider the image is at most half as tall as it is wide, so it fills the width on any screen;
+# 1800px is twice the column, enough for a high-density screen.
+COVER_MIN_WIDTH = 1800
+COVER_MIN_RATIO = 2.0
+
+
+def cover_size_warning(media: Media | None) -> str | None:
+    """A sentence when a cover image is narrower or squarer than recommended, else None.
+    Unknown sizes pass silently: a cover is never refused for its size."""
+    if media is None or not (media.width and media.height):
+        return None
+    if media.width >= COVER_MIN_WIDTH and media.width / media.height >= COVER_MIN_RATIO:
+        return None
+    return (
+        f"대표 이미지 {media.width}x{media.height}(미디어 {media.pk})는 권장보다 좁거나 정사각형에 "
+        f"가깝습니다. 권장: 가로 {COVER_MIN_WIDTH}px 이상, 가로:세로 {COVER_MIN_RATIO:g}:1 이상"
+        "(예: 2400x950). 본문 폭을 다 채우지 못하고 양옆이 빌 수 있습니다. 저장은 되었습니다."
+    )
+
+
 def fill_missing_size(media: Media) -> tuple[int, int] | None:
     """The image's size for a public page's preview tags. A media item uploaded before sizes
     were stored is read once here; a failed read is not retried for an hour (#123)."""

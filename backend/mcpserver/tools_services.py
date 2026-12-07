@@ -96,7 +96,7 @@ def get_service(ctx: ToolContext, args: ServiceSlugInput) -> ToolResult:
     ),
 )
 def create_service(ctx: ToolContext, args: CreateServiceInput) -> ToolResult:
-    return one(lambda: offerings.create_service(args))
+    return one(lambda: offerings.create_service(args), args.cover_media_id)
 
 
 @tool(
@@ -118,7 +118,7 @@ def update_service(ctx: ToolContext, args: UpdateServiceInput) -> ToolResult:
     patch = offerings.ServicePatch.model_validate(
         args.model_dump(exclude={"slug"}, exclude_unset=True)
     )
-    return one(lambda: offerings.update_service(args.slug, patch))
+    return one(lambda: offerings.update_service(args.slug, patch), patch.cover_media_id)
 
 
 @tool(
