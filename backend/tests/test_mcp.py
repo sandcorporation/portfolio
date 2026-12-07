@@ -427,7 +427,7 @@ def test_proposal_guide_has_a_figures_section_and_skeleton_slots(mcp: McpClient)
 
 # --- the kit's MCP protocol (issue 85) -------------------------------------------------------
 
-# The 76 tools of the registry before the kit took over, taken from it.
+# The 77 tools of the registry before the kit took over, taken from it.
 TOOL_NAMES = frozenset(
     {
         "add_short",
@@ -463,6 +463,7 @@ TOOL_NAMES = frozenset(
         "issue_preview_url",
         "issue_service_preview_url",
         "issue_tip_preview_url",
+        "issue_work_preview_url",
         "list_clients",
         "list_inquiries",
         "list_media",
@@ -518,15 +519,15 @@ def _text(result: Message) -> str:
 def test_tools_list_names_are_the_ones_the_old_registry_had(mcp: McpClient) -> None:
     listed = _list(_obj(mcp.request("tools/list")["result"])["tools"])
     assert {str(_obj(tool)["name"]) for tool in listed} == TOOL_NAMES
-    assert len(TOOL_NAMES) == 76
+    assert len(TOOL_NAMES) == 77
 
 
 def test_registry_has_all_tools_after_django_setup() -> None:
     """The kit loads tools only from an installed app's `mcp_tools.py`, at app load: the registry
-    already holds all 76 here (nothing in this test imports a tool module), every tool module of
+    already holds all 77 here (nothing in this test imports a tool module), every tool module of
     the app is named in `mcp_tools.py`, and the tool/scope table checks out. (A fresh process per
     test would cost ~2 s of CPU; the file check is what catches a module left out.)"""
-    assert len(TOOLS) == 76
+    assert len(TOOLS) == 77
     assert "mcpserver.mcp_tools" in sys.modules
     source = (Path(__file__).resolve().parents[1] / "mcpserver" / "mcp_tools.py").read_text()
     modules = {

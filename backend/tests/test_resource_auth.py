@@ -336,7 +336,7 @@ def test_existing_owner_bearer_still_works_after_p3(client: Client, auth_server:
         headers=auth_server.bearer(),
     )
     assert listed.status_code == 200
-    assert len(listed.json()["result"]["tools"]) == 76
+    assert len(listed.json()["result"]["tools"]) == 77
     assert get_whoami(client, auth_server.bearer()).status_code == 200
 
 

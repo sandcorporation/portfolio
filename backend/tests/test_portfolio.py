@@ -1,16 +1,23 @@
 import json
 import re
+import time
 from typing import Any
 from xml.etree import ElementTree
 
 import pytest
+from django.core import signing
 from django.test import Client
 
 from adapters.fake_storage import FakeObjectStorage
 from content.models import Media, PortfolioItem, SiteProfile
 from documents.validation import JSON, normalized, validate_document
 from services import media as media_service
+from services import portfolio as portfolio_service
+from services.errors import NotFound
 from services.portfolio import all_items, get_item, public_slugs
+from tests.site_auth import SiteAuth
+from tests.test_mcp import McpClient
+from tests.test_mcp_proposals import ok, refused
 
 pytestmark = pytest.mark.django_db
 
@@ -79,6 +86,52 @@ def test_hidden_item_detail_is_404_but_data_remains(client: Client) -> None:
     assert client.get("/work/secret").status_code == 404
     assert client.get("/work/missing").status_code == 404
     assert PortfolioItem.objects.filter(slug="secret").exists()
+
+
+def test_a_hidden_item_opens_through_its_preview_link_only(
+    client: Client,
+    example_document: dict[str, JSON],
+    fake_storage: FakeObjectStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """issue 131: the signed link opens a hidden item without a login, noindex and no-store, with
+    the item's public media; /work/<slug> stays a 404, another kind's token does not open it."""
+    make("secret", title="비공개 사례", public=False, body=example_document)
+    link = portfolio_service.issue_preview_url("secret")
+    assert link.url.startswith("/preview/work/")
+
+    response = client.get(link.url)
+
+    assert response.status_code == 200
+    assert "no-store" in response["Cache-Control"]
+    html = response.content.decode()
+    assert "<title>미리보기 · 비공개 사례 | Sandcorp</title>" in html
+    assert '<meta name="robots" content="noindex, nofollow">' in html
+    data = page_data(html)
+    assert data["card"]["title"] == "비공개 사례"
+    assert data == {**data, **portfolio_service.preview_detail(link.url.rsplit("/", 1)[1])}
+    assert client.get("/work/secret").status_code == 404
+    assert client.get("/preview/work/nope").status_code == 404
+    service_token = signing.TimestampSigner(salt="service-preview").sign("secret")
+    assert client.get(f"/preview/work/{service_token}").status_code == 404  # salts differ
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 31 * 60)  # past the 30 minutes
+    assert client.get(link.url).status_code == 410
+    with pytest.raises(NotFound):
+        portfolio_service.issue_preview_url("missing")
+
+
+def test_the_mcp_tool_issues_a_work_preview_link_for_a_hidden_item(
+    client: Client, auth_server: SiteAuth
+) -> None:
+    make("secret", public=False)
+    mcp = McpClient(client, auth_server)
+
+    link = ok(mcp, "issue_work_preview_url", {"slug": "secret"})
+
+    assert str(link["url"]).startswith("/preview/work/")
+    assert client.get(str(link["url"])).status_code == 200
+    assert "없습니다" in refused(mcp, "issue_work_preview_url", {"slug": "nope"})
 
 
 def test_detail_shell_carries_item_og_meta_and_body(
