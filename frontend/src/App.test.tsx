@@ -262,6 +262,13 @@ test("768px 미만 머리띠: 「● 누적 방문 N명」과 가용 상태가 �
   expect(phone).toMatch(/\.visit-counts:has\(\+ \.availability\)\s*\{\s*display: none;/);
 });
 
+test("포트폴리오 항목 미리보기(/preview/work/…)는 /work/<slug>와 같은 화면으로 그린다", () => {
+  render(<App path="/preview/work/token" data={{ card: home.portfolio[0], body: exampleDocument, service_url: "" }} />);
+
+  expect(screen.queryByText("사이트를 준비하고 있습니다")).toBeNull();
+  expect(screen.getByRole("heading", { level: 1, name: "녹취 분석" })).toBeInTheDocument();
+});
+
 test("블로그 초안 미리보기(/preview/blog/…)는 글 상세와 같은 화면으로 그린다", () => {
   const card = { slug: "draft", title: "초안 제목", summary: "", cover_url: "", tags: [], published_at: "2026-10-29T00:00:00+00:00" };
   render(<App path="/preview/blog/draft:abc:def" data={{ card, body: exampleDocument, prev: null, next: null }} />);

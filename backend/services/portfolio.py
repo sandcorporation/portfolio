@@ -7,6 +7,7 @@ be cited in a proposal. Public pages use `public_cards` / `public_detail` / `pub
 from datetime import datetime
 from typing import Literal, TypedDict
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Max
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -22,7 +23,7 @@ from content.models import (
     stored_document,
 )
 from documents.validation import JSON, DocumentError, InvalidDocument
-from services import media
+from services import media, preview
 from services.errors import Conflict, NotFound, Rejected
 
 
@@ -129,6 +130,34 @@ def public_modified() -> dict[str, datetime]:
 def public_detail(slug: str) -> PortfolioDetail | None:
     item = PortfolioItem.objects.filter(slug=slug, is_public=True).first()
     return detail_of(item) if item else None
+
+
+# --- preview: a signed, short-lived link to an item as /work/<slug> will show it (hidden too) ---
+
+PREVIEW_SALT = "work-preview"
+
+
+def issue_preview_url(slug: str) -> preview.PreviewLink:
+    """A link (`/preview/work/<token>`) that shows the item, public or not, as /work/<slug> will,
+    for `WORK_PREVIEW_MAX_AGE` seconds. Its media is public ones only, so it shows as it is."""
+    item = get_item(slug)
+    if item is None:
+        raise NotFound(f"포트폴리오 항목 {slug!r}이(가) 없습니다")
+    return preview.issue(
+        salt=PREVIEW_SALT,
+        value=item.slug,
+        path="/preview/work/",
+        max_age=settings.WORK_PREVIEW_MAX_AGE,
+    )
+
+
+def preview_detail(token: str) -> PortfolioDetail:
+    """The item a preview link names. `preview.BadPreviewToken`/`ExpiredPreviewToken`."""
+    slug = preview.unsign(token, salt=PREVIEW_SALT, max_age=settings.WORK_PREVIEW_MAX_AGE)
+    item = get_item(slug)
+    if item is None:
+        raise preview.BadPreviewToken
+    return detail_of(item)
 
 
 # --- writes (MCP tools and the admin API call these) ---

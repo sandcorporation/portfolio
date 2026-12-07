@@ -280,6 +280,22 @@ def update_portfolio(ctx: ToolContext, args: UpdateInput) -> ToolResult:
 
 
 @tool(
+    name="issue_work_preview_url",
+    title="Portfolio item preview link",
+    scope=READ,
+    args=SlugInput,
+    read_only=True,
+    description=(
+        "A temporary link (path on the site, /preview/work/...) showing a portfolio item, hidden "
+        "ones included, as /work/<slug> will. Not indexed, not counted as a visit; it expires "
+        "(see expires_at). Show the item through it before set_portfolio_visibility."
+    ),
+)
+def issue_work_preview_url(ctx: ToolContext, args: SlugInput) -> ToolResult:
+    return one(lambda: portfolio.issue_preview_url(args.slug))
+
+
+@tool(
     name="reorder_portfolio",
     title="Reorder portfolio items",
     scope=WRITE,

@@ -384,7 +384,8 @@ def reorder_tabs(ctx: ToolContext, args: ReorderTabsInput) -> ToolResult:
     read_only=True,
     description=(
         "A temporary link (path on the site) showing the working draft as the customer will see "
-        "it, drafts included. Open it before publish."
+        "it, drafts included. Open it before publish. Proposals only; for a portfolio item use "
+        "issue_work_preview_url."
     ),
 )
 def issue_preview_url(ctx: ToolContext, args: SlugInput) -> ToolResult:

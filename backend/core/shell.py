@@ -58,7 +58,7 @@ from services import (
 from services import proposal_access as access
 from services import proposal_events as events
 from services.home import home_page, site_availability, site_business
-from services.portfolio import public_detail, public_modified, renamed_to
+from services.portfolio import preview_detail, public_detail, public_modified, renamed_to
 
 SITE_NAME = "Sandcorp"
 HOME_TITLE = "샌드코프(Sandcorp) — 웹·AI 제품을 만들고 운영하는 1인 개발사"
@@ -592,6 +592,32 @@ def work(request: HttpRequest, slug: str) -> HttpResponse:
         count_visit=True,
         body=public_html.work_body(data),
     )
+
+
+def work_preview(request: HttpRequest, token: str) -> HttpResponse:
+    """A signed, short-lived link to a portfolio item (hidden or not) as /work/<slug> will show it
+    (issue 131). Like the service preview: noindex, no-store, no visit counted, no server HTML.
+    The public /work/<slug> of a hidden item stays a 404."""
+    try:
+        detail = preview_detail(token)
+    except preview.ExpiredPreviewToken:
+        response = HttpResponse(
+            "미리보기 링크가 만료되었습니다. 링크를 다시 발급해 주세요.",
+            status=410,
+            content_type="text/plain; charset=utf-8",
+        )
+    except preview.BadPreviewToken:
+        raise Http404 from None
+    else:
+        card = detail["card"]
+        data = {**detail, "availability": site_availability(), "business": site_business()}
+        meta = PageMeta(
+            title=f"미리보기 · {card['title']} | {SITE_NAME}",
+            description=card["summary"] or DEFAULT_WORK_DESCRIPTION,
+            robots=NOINDEX,
+        )
+        response = render_shell(request, meta, data=data)
+    return _private(response)
 
 
 def robots_txt(request: HttpRequest) -> HttpResponse:
