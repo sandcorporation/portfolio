@@ -1,0 +1,12 @@
+# frontend/src — 공개 화면
+
+- 공개 화면 스타일(#73): baeksang.dev 풍 편집 디자인 — 카드·그림자 없이 hairline(`--color-line` 1px)으로 나누고, 라벨은 대문자 모노(`--font-mono`, JetBrains Mono), `--radius` 2px(포커스·이미지만), 채움 버튼은 화면에 하나. 팔레트(#102)는 흰색·검정·네이비: 라이트 바탕 `#ffffff`·강조 `#1e3a8a`, 다크 바탕 `#0b0d12`·강조 `#8fb3ff`(로고의 황토 언덕·파비콘·OG 이미지만 옛 색 그대로). 공유 토큰·기본 CSS·본문 타이포그래피는 `sandcorp-design`(#150, `frontend/package.json`의 github 의존성 `#v0.6.1` 태그 고정, Foresight와 공유)에서 온다: `main.tsx`가 `sandcorp-design/fonts.css`·`sandcorp-design/css`를 먼저 읽고 `src/tokens.css`(portfolio 전용 토큰만; `--font-sans`/`--font-mono`와 대체 글꼴 face는 #155부터 design)·`src/styles.css`가 뒤에서 덮는다. 강조색 등 공유 값 교체는 design 저장소에서(태그를 올리고 여기서 의존성 갱신). 본문 블록(`Prose`·`Html`·`callout`·`gallery`·상단 커버)은 React와 서버 HTML 모두 `.sc-prose`·`.sc-prose-callout`(제목은 `.sc-prose-callout-title` 안에 `.sc-prose-callout-kind` 라벨 + `<strong>`)·`.sc-prose-gallery`·`.sc-prose-cover`를 달고, 표는 전부 `.sc-prose-table-scroll` 감싸개 안에서 가로로 스크롤한다. 본문 모양은 design을 그대로 따르고(#155에서 v0.5.0 덮어쓰기를, #157에서 남은 셋을 지움), `styles.css`에 남은 본문 규칙은 `html` 블록의 `overflow-wrap: anywhere`(design은 표에만 건다)뿐이다(`condition` 콜아웃 종류는 portfolio 전용). 규칙은 `frontend/src/blocks/README.md` 「스타일」. 글꼴(Pretendard, JetBrains Mono)은 design의 npm 의존성으로 번들돼 외부 요청이 없다. design이 github 의존성이라 운영 이미지의 `pnpm install --frozen-lockfile`은 github에서 tarball을 받는다.
+- 첫 방문 레이아웃 시프트(#133·#135): `Pretendard Fallback`·`Pretendard Fallback Apple`(Apple SD Gothic Neo, 99.92%)·`Pretendard Fallback Win`(맑은 고딕, 86.43%)·`JetBrains Mono Fallback` face(`local()` 시스템 글꼴을 `size-adjust`·`ascent/descent-override`로 웹폰트 메트릭에 맞춤)와 이것을 품은 `--font-sans`·`--font-mono`는 #155부터 sandcorp-design `src/fallback.css`·`tokens.css`(v0.6.0, 수치 근거는 그 파일 머리 주석)에서 온다 — portfolio에는 덮어쓰기가 없다. 값을 바꾸려면 design 저장소에서. 첫 화면 글꼴 woff2 일곱 개(Pretendard 서브셋 91·90·89·88·86·81, JetBrains Mono latin)는 `core/vite.py::PRELOAD_FONTS`가 Vite manifest에서 해시 경로를 찾아 `shell.html`이 `<link rel="preload" as="font" crossorigin>`로 낸다. 글꼴 파일(#150부터 `sandcorp-design/fonts.css`가 가져온다; design 판을 올리면)을 바꾸면 이 목록도 본다.
+
+## 다른 곳에 적힌 설명
+
+- 공개 화면의 문구·구조를 바꾸면 서버 템플릿도: `backend/core/CLAUDE.md` 「공개 페이지 서버 HTML」.
+- 외부 링크(`links.ts`): `backend/core/CLAUDE.md` 「외부 링크」.
+- GlitchTip(`observability.ts`·`sentry.ts`): `backend/core/CLAUDE.md` 「GlitchTip」.
+- `blog/`·`tips/`·`home/`·`services/`·`legal/`·`proposal/`·`work/`의 기능 규칙(기록·개발 팁·짧은 영상·홈 증거 행·서비스 페이지·개인정보처리방침·플랫폼 모드·미리보기·문의 구분): `backend/services/CLAUDE.md`.
+- 사이트가 처리하는 것(폼·쿠키·외부 전송·위탁)을 바꾸면: `backend/services/CLAUDE.md` 「개인정보처리방침」.
