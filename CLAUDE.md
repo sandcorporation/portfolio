@@ -43,6 +43,6 @@ Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agen
 - 전부(로컬에서 돌리지 않는다 — PR 검사 잡이 돌리는 것): `make check` (마지막에 `make build-frontend`로 운영 빌드까지 — #107의 CSS 빈 선택자처럼 lightningcss 축소에서만 나는 오류를 잡는다).
 - 새 블록 추가 절차: `frontend/src/blocks/README.md`.
 - 워크트리 의존성(issue 104): 워크트리마다 `uv sync`·`pnpm install`을 해도 내려받기는 기계 공용 저장소를 쓴다 — uv는 기본 캐시(`UV_CACHE_DIR`로 바꿈), pnpm은 기본 content-addressable store(`PNPM_STORE_DIR`로 바꿈)에서 하드링크로 채운다. 저장소에 기계별 절대 경로를 넣거나 `--store-dir`을 워크트리 안으로 지정하지 않는다.
-- 기능 설명은 그 코드가 있는 폴더의 `CLAUDE.md`(여러 폴더에 걸치면 `docs/`)에 적고, 루트에는 모든 일에 필요한 것만 적는다. 작업자는 명령이 바뀌는 티켓에서 이 「명령」 절을 함께 고친다.
+- 기능 설명은 명세와 이슈에 쓴다. 저장소 문서에는 코드만 봐서는 모르는 함정만 이슈 번호와 함께 한두 줄 남긴다(project-bootstrap references/6-git-conventions.md 「기능 설명」). 루트에는 모든 일에 필요한 것만 적는다. 작업자는 명령이 바뀌는 티켓에서 이 「명령」 절을 함께 고친다.
 - 로컬 실행: `make dev-frontend`(Vite, :5173)와 `make dev-backend`(Django, :8000)를 따로 띄우고 http://localhost:8000 을 연다. Django가 HTML 셸을 내리고 Vite dev 서버의 스크립트를 붙인다.
 - 운영 compose 로컬 확인: `.env.example`을 `.env`로 복사해 값을 채우고(`DJANGO_ALLOWED_HOSTS`에 `localhost`) `COMPOSE_PROJECT_NAME=portfolio-local COMPOSE_FILE=docker-compose.prod.yml:docker-compose.local.yml bash deploy/deploy.sh` → http://127.0.0.1:18091 (DB는 `docker-compose.local.yml`의 로컬 MySQL이 `.env`의 `DB_*`를 덮는다; `make prod-local`은 migrate 없이 띄우기만). 끝나면 `make prod-local-down`.
